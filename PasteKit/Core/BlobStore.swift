@@ -1,0 +1,160 @@
+//
+//  BlobStore.swift
+//  PasteKit
+//
+//  图片内容的落盘与缩略图。原图存 PNG，缩略图存 JPEG（面板只读缩略图，省内存也省 CPU）。
+//
+
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+import CoreGraphics
+import AppKit
+
+final class BlobStore {
+
+    let root: URL
+    private let blobs: URL
+    private let thumbs: URL
+
+    private static let thumbMaxPixel = 420
+
+    init(root: URL) {
+        self.root = root
+        self.blobs = root.appendingPathComponent("Blobs", isDirectory: true)
+        self.thumbs = root.appendingPathComponent("Thumbs", isDirectory: true)
+        let fm = FileManager.default
+        try? fm.createDirectory(at: blobs, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: thumbs, withIntermediateDirectories: true)
+    }
+
+    // MARK: - 写入
+
+    struct StoredImage {
+        var file: String
+        var thumb: String?
+        var byteSize: Int
+        var pixelSize: CGSize
+    }
+
+    /// 把剪贴板里的图片数据落盘。返回 nil 表示数据不可用。
+    func storeImage(data: Data, fingerprint: String) -> StoredImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+        else { return nil }
+
+        let file = "\(fingerprint).png"
+        let fileURL = blobs.appendingPathComponent(file)
+        if !FileManager.default.fileExists(atPath: fileURL.path) {
+            if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
+                try? data.write(to: fileURL, options: .atomic)
+            } else if let destination = CGImageDestinationCreateWithURL(fileURL as CFURL, UTType.png.identifier as CFString, 1, nil) {
+                CGImageDestinationAddImage(destination, image, nil)
+                CGImageDestinationFinalize(destination)
+            }
+        }
+
+        let thumbName = "\(fingerprint).jpg"
+        let thumbURL = thumbs.appendingPathComponent(thumbName)
+        var thumbResult: String? = thumbName
+        if !FileManager.default.fileExists(atPath: thumbURL.path) {
+            if let thumb = Self.makeThumbnail(from: source, maxPixel: Self.thumbMaxPixel),
+               let destination = CGImageDestinationCreateWithURL(thumbURL as CFURL, UTType.jpeg.identifier as CFString, 1, nil) {
+                CGImageDestinationAddImage(destination, thumb, [kCGImageDestinationLossyCompressionQuality: 0.74] as CFDictionary)
+                if !CGImageDestinationFinalize(destination) {
+                    thumbResult = nil
+                }
+            } else {
+                thumbResult = nil
+            }
+        }
+
+        let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path)
+        let bytes = (attributes?[.size] as? Int) ?? data.count
+        return StoredImage(
+            file: file,
+            thumb: thumbResult,
+            byteSize: bytes,
+            pixelSize: CGSize(width: image.width, height: image.height)
+        )
+    }
+
+    private static func makeThumbnail(from source: CGImageSource, maxPixel: Int) -> CGImage? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    // MARK: - 读取
+
+    func url(forBlob name: String) -> URL {
+        blobs.appendingPathComponent(name)
+    }
+
+    func url(forThumb name: String) -> URL {
+        thumbs.appendingPathComponent(name)
+    }
+
+    /// 缩略图优先，没有就退回原图
+    func displayURL(for item: ClipboardItem) -> URL? {
+        if let thumb = item.thumbFile {
+            let url = thumbs.appendingPathComponent(thumb)
+            if FileManager.default.fileExists(atPath: url.path) { return url }
+        }
+        if let file = item.imageFile {
+            let url = blobs.appendingPathComponent(file)
+            if FileManager.default.fileExists(atPath: url.path) { return url }
+        }
+        return nil
+    }
+
+    func rawImageURL(for item: ClipboardItem) -> URL? {
+        guard let file = item.imageFile else { return nil }
+        let url = blobs.appendingPathComponent(file)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    // MARK: - 清理
+
+    func removeBlobs(for item: ClipboardItem) {
+        let fm = FileManager.default
+        if let file = item.imageFile { try? fm.removeItem(at: blobs.appendingPathComponent(file)) }
+        if let thumb = item.thumbFile { try? fm.removeItem(at: thumbs.appendingPathComponent(thumb)) }
+    }
+
+    func removeAllBlobs() {
+        let fm = FileManager.default
+        try? fm.removeItem(at: blobs)
+        try? fm.removeItem(at: thumbs)
+        try? fm.createDirectory(at: blobs, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: thumbs, withIntermediateDirectories: true)
+    }
+
+    /// 删掉数据库里已经不存在的孤儿文件
+    func collectGarbage(referenced: Set<String>) {
+        let fm = FileManager.default
+        for directory in [blobs, thumbs] {
+            guard let files = try? fm.contentsOfDirectory(atPath: directory.path) else { continue }
+            for name in files where !referenced.contains(name) {
+                try? fm.removeItem(at: directory.appendingPathComponent(name))
+            }
+        }
+    }
+
+    var totalBytes: Int {
+        let fm = FileManager.default
+        var total = 0
+        for directory in [blobs, thumbs] {
+            guard let files = try? fm.contentsOfDirectory(atPath: directory.path) else { continue }
+            for name in files {
+                let attrs = try? fm.attributesOfItem(atPath: directory.appendingPathComponent(name).path)
+                total += (attrs?[.size] as? Int) ?? 0
+            }
+        }
+        return total
+    }
+}

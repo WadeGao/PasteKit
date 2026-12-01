@@ -1,0 +1,927 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-03",
+  "note": "PasteKit 内置链接消毒规则。可以整体替换本文件后重新加载，无需重新编译。",
+  "prefixFamilies": [
+    "utm_",
+    "hsa_",
+    "pd_rd_",
+    "pf_rd_"
+  ],
+  "globalParams": [
+    "utm_source",
+    "utm_medium",
+    "utm_campaign",
+    "utm_term",
+    "utm_content",
+    "utm_id",
+    "utm_name",
+    "utm_cid",
+    "utm_reader",
+    "utm_referrer",
+    "utm_brand",
+    "utm_social",
+    "utm_social-type",
+    "utm_source_platform",
+    "utm_creative_format",
+    "utm_marketing_tactic",
+    "utm_swu",
+    "utm_pubreferrer",
+    "utm_medium_id",
+    "utm_campaign_id",
+    "gclid",
+    "gclsrc",
+    "dclid",
+    "gbraid",
+    "wbraid",
+    "msclkid",
+    "yclid",
+    "twclid",
+    "fbclid",
+    "srsltid",
+    "ttclid",
+    "epik",
+    "irclickid",
+    "irgwc",
+    "ir_campaign",
+    "rb_clickid",
+    "_branch_match_id",
+    "_branch_referrer",
+    "_ga",
+    "_gl",
+    "_gac",
+    "igshid",
+    "igsh",
+    "mc_cid",
+    "mc_eid",
+    "mkt_tok",
+    "vero_id",
+    "vero_conv",
+    "wickedid",
+    "oly_anon_id",
+    "oly_enc_id",
+    "__s",
+    "ncid",
+    "cmpid",
+    "cndid",
+    "smid",
+    "smtyp",
+    "s_cid",
+    "sc_cid",
+    "sc_campaign",
+    "sc_channel",
+    "sc_content",
+    "sc_medium",
+    "sc_outcome",
+    "sc_geo",
+    "soc_src",
+    "soc_trk",
+    "_openstat",
+    "_hsenc",
+    "_hsmi",
+    "__hssc",
+    "__hstc",
+    "__hsfp",
+    "hsctatracking",
+    "trk",
+    "trkcampaign",
+    "trk_contact",
+    "trk_module",
+    "trk_msg",
+    "trk_sid",
+    "elqtrackid",
+    "elqtrack",
+    "elqaid",
+    "elqat",
+    "elqcampaignid",
+    "spmailingid",
+    "spuserid",
+    "spjobid",
+    "spreportid",
+    "sfmc_id",
+    "sfmc_activityid",
+    "_kx",
+    "ml_subscriber",
+    "ml_subscriber_hash",
+    "s_kwcid",
+    "ef_id",
+    "ds_rl",
+    "at_medium",
+    "at_campaign",
+    "hmb_campaign",
+    "hmb_medium",
+    "hmb_source",
+    "pk_campaign",
+    "pk_kwd",
+    "pk_source",
+    "pk_medium",
+    "mtm_campaign",
+    "mtm_source",
+    "mtm_medium",
+    "mtm_content",
+    "mtm_keyword",
+    "mtm_cid",
+    "matomo_campaign",
+    "piwik_campaign",
+    "piwik_kwd",
+    "__twitter_impression",
+    "fb_action_ids",
+    "fb_action_types",
+    "fb_source",
+    "fb_ref",
+    "action_object_map",
+    "action_type_map",
+    "action_ref_map",
+    "spm",
+    "scm",
+    "ref_src",
+    "ref_url",
+    "share_source",
+    "share_medium",
+    "share_origin",
+    "share_token",
+    "share_app_id",
+    "wxshare",
+    "vd_source",
+    "from_source",
+    "tt_from",
+    "is_from_webapp",
+    "sender_device",
+    "web_id",
+    "guccounter",
+    "guce_referrer",
+    "guce_referrer_sig"
+  ],
+  "sites": [
+    {
+      "id": "amazon",
+      "name": "Amazon",
+      "domains": [
+        "amazon.com",
+        "amazon.co.uk",
+        "amazon.de",
+        "amazon.fr",
+        "amazon.co.jp",
+        "amazon.ca",
+        "amazon.com.au",
+        "amazon.in",
+        "amazon.it",
+        "amazon.es",
+        "amazon.com.br",
+        "amazon.com.mx",
+        "amazon.nl",
+        "amazon.se",
+        "amazon.pl",
+        "amazon.sg",
+        "amazon.ae",
+        "amazon.com.tr",
+        "amazon.com.be",
+        "amazon.ie"
+      ],
+      "params": [
+        "tag",
+        "ref_",
+        "ref",
+        "keywords",
+        "qid",
+        "sr",
+        "sprefix",
+        "crid",
+        "th",
+        "psc",
+        "linkcode",
+        "linkid",
+        "camp",
+        "creative",
+        "creativeasin",
+        "ascsubtag",
+        "smid",
+        "_encoding",
+        "dib",
+        "dib_tag",
+        "aaxitk",
+        "mcid",
+        "content-id"
+      ],
+      "keep": [
+        "asin",
+        "node"
+      ]
+    },
+    {
+      "id": "youtube",
+      "name": "YouTube",
+      "domains": [
+        "youtube.com",
+        "youtu.be",
+        "youtube-nocookie.com"
+      ],
+      "params": [
+        "si",
+        "feature",
+        "t",
+        "pp",
+        "ab_channel",
+        "kw"
+      ],
+      "keep": [
+        "v",
+        "list",
+        "index",
+        "start",
+        "end",
+        "playlist",
+        "time_continue"
+      ]
+    },
+    {
+      "id": "twitter",
+      "name": "X",
+      "domains": [
+        "x.com",
+        "twitter.com"
+      ],
+      "params": [
+        "s",
+        "t",
+        "ref_src",
+        "ref_url",
+        "twclid",
+        "cn"
+      ],
+      "keep": []
+    },
+    {
+      "id": "bilibili",
+      "name": "Bilibili",
+      "domains": [
+        "bilibili.com",
+        "b23.tv"
+      ],
+      "params": [
+        "spm_id_from",
+        "vd_source",
+        "from_spm_id",
+        "from_source",
+        "share_source",
+        "share_medium",
+        "share_plat",
+        "share_session_id",
+        "share_tag",
+        "share_times",
+        "timestamp",
+        "unique_k",
+        "buvid",
+        "up_id",
+        "bbid",
+        "msource",
+        "spm",
+        "trackid"
+      ],
+      "keep": [
+        "p",
+        "aid",
+        "bvid",
+        "cid",
+        "page",
+        "t"
+      ]
+    },
+    {
+      "id": "zhihu",
+      "name": "Zhihu",
+      "domains": [
+        "zhihu.com"
+      ],
+      "params": [
+        "utm_psn",
+        "utm_oi",
+        "utm_source",
+        "utm_medium",
+        "utm_campaign",
+        "utm_content",
+        "utm_term"
+      ],
+      "keep": []
+    },
+    {
+      "id": "weibo",
+      "name": "Weibo",
+      "domains": [
+        "weibo.com",
+        "weibo.cn"
+      ],
+      "params": [
+        "from",
+        "refer_flag",
+        "wvr",
+        "c",
+        "luicode",
+        "lfid",
+        "featurecode",
+        "type",
+        "share_source",
+        "share_from"
+      ],
+      "keep": [
+        "display",
+        "band_rank"
+      ]
+    },
+    {
+      "id": "taobao",
+      "name": "Taobao",
+      "domains": [
+        "taobao.com",
+        "tmall.com",
+        "tb.cn"
+      ],
+      "params": [
+        "spm",
+        "scm",
+        "pvid",
+        "ali_trackid",
+        "ali_refid",
+        "ut_sk",
+        "utparam",
+        "un",
+        "ttid",
+        "spm-cbx",
+        "wh_weex"
+      ],
+      "keep": [
+        "id",
+        "skuid",
+        "itemid",
+        "sellerid",
+        "catid"
+      ]
+    },
+    {
+      "id": "jd",
+      "name": "JD",
+      "domains": [
+        "jd.com",
+        "3.cn"
+      ],
+      "params": [
+        "cu",
+        "ad_od",
+        "wq"
+      ],
+      "keep": [
+        "sku",
+        "cat",
+        "wareid"
+      ]
+    },
+    {
+      "id": "linkedin",
+      "name": "LinkedIn",
+      "domains": [
+        "linkedin.com",
+        "lnkd.in"
+      ],
+      "params": [
+        "trk",
+        "trackingid",
+        "refid",
+        "lipi",
+        "midtoken",
+        "midsig",
+        "trkemail",
+        "trkinfo",
+        "originalsubdomain"
+      ],
+      "keep": []
+    },
+    {
+      "id": "instagram",
+      "name": "Instagram",
+      "domains": [
+        "instagram.com"
+      ],
+      "params": [
+        "igsh",
+        "igshid"
+      ],
+      "keep": [
+        "img_index"
+      ]
+    },
+    {
+      "id": "tiktok",
+      "name": "TikTok",
+      "domains": [
+        "tiktok.com"
+      ],
+      "params": [
+        "is_from_webapp",
+        "sender_device",
+        "web_id",
+        "share_app_id",
+        "_r",
+        "_t",
+        "_d",
+        "share_link_id"
+      ],
+      "keep": [
+        "lang",
+        "region"
+      ]
+    },
+    {
+      "id": "spotify",
+      "name": "Spotify",
+      "domains": [
+        "spotify.com",
+        "spotify.link"
+      ],
+      "params": [
+        "si",
+        "context"
+      ],
+      "keep": []
+    },
+    {
+      "id": "pinterest",
+      "name": "Pinterest",
+      "domains": [
+        "pinterest.com",
+        "pin.it"
+      ],
+      "params": [
+        "invite_code",
+        "sender",
+        "sfo"
+      ],
+      "keep": []
+    },
+    {
+      "id": "reddit",
+      "name": "Reddit",
+      "domains": [
+        "reddit.com",
+        "redd.it"
+      ],
+      "params": [
+        "share_id",
+        "correlation_id",
+        "ref",
+        "ref_source",
+        "utm_name"
+      ],
+      "keep": [
+        "context",
+        "sort",
+        "t",
+        "depth",
+        "showmore"
+      ]
+    },
+    {
+      "id": "douyin",
+      "name": "Douyin",
+      "domains": [
+        "douyin.com",
+        "iesdouyin.com"
+      ],
+      "params": [
+        "previous_page",
+        "enter_from",
+        "enter_method",
+        "share_token",
+        "refer",
+        "is_from_webapp",
+        "sender_device",
+        "share_app_id"
+      ],
+      "keep": [
+        "sec_uid",
+        "modal_id",
+        "vid",
+        "aweme_id",
+        "mid",
+        "region"
+      ]
+    },
+    {
+      "id": "facebook",
+      "name": "Facebook",
+      "domains": [
+        "facebook.com",
+        "fb.com",
+        "fb.watch"
+      ],
+      "params": [
+        "__tn__",
+        "eid",
+        "fref",
+        "ref",
+        "refid",
+        "hc_ref",
+        "hc_location",
+        "mibextid",
+        "sfnsn",
+        "rdid",
+        "__cft__",
+        "__xts__",
+        "comment_tracking",
+        "notif_id",
+        "notif_t",
+        "refsrc",
+        "frefid",
+        "acontext",
+        "paipv"
+      ],
+      "keep": [
+        "story_fbid",
+        "id",
+        "set",
+        "fbid",
+        "comment_id",
+        "reply_comment_id",
+        "permalink",
+        "v"
+      ]
+    },
+    {
+      "id": "google",
+      "name": "Google",
+      "domains": [
+        "google.com",
+        "google.co.uk",
+        "google.de",
+        "google.fr",
+        "google.co.jp",
+        "google.com.hk",
+        "google.com.tw",
+        "google.ca",
+        "google.com.au"
+      ],
+      "params": [
+        "ei",
+        "ved",
+        "uact",
+        "oq",
+        "gs_lcp",
+        "gs_lcrp",
+        "sclient",
+        "rlz",
+        "sa",
+        "ust",
+        "usg",
+        "bih",
+        "biw",
+        "dpr",
+        "sca_esv",
+        "sourceid",
+        "gws_rd",
+        "aqs",
+        "sxsrf",
+        "psi",
+        "fhl",
+        "source",
+        "cd",
+        "cad",
+        "uule"
+      ],
+      "keep": [
+        "q",
+        "start",
+        "num",
+        "tbm",
+        "hl",
+        "safe",
+        "tbs",
+        "gl",
+        "ie",
+        "oe",
+        "udm",
+        "filter",
+        "as_q",
+        "as_epq",
+        "as_oq",
+        "as_eq",
+        "lr",
+        "cr",
+        "nfpr",
+        "pws"
+      ]
+    },
+    {
+      "id": "bing",
+      "name": "Bing",
+      "domains": [
+        "bing.com"
+      ],
+      "params": [
+        "form",
+        "ghc",
+        "lq",
+        "pq",
+        "sc",
+        "sk",
+        "cvid",
+        "qs",
+        "sp",
+        "refig",
+        "eim"
+      ],
+      "keep": [
+        "q",
+        "first",
+        "count",
+        "setlang",
+        "cc",
+        "mkt",
+        "ensearch",
+        "filters"
+      ]
+    },
+    {
+      "id": "ddg",
+      "name": "DuckDuckGo",
+      "domains": [
+        "duckduckgo.com"
+      ],
+      "params": [
+        "t",
+        "atb"
+      ],
+      "keep": [
+        "q",
+        "kl",
+        "kp",
+        "df",
+        "ia"
+      ]
+    },
+    {
+      "id": "ebay",
+      "name": "eBay",
+      "domains": [
+        "ebay.com",
+        "ebay.co.uk",
+        "ebay.de",
+        "ebay.com.au",
+        "ebay.fr",
+        "ebay.it",
+        "ebay.es",
+        "ebay.ca"
+      ],
+      "params": [
+        "_trkparms",
+        "_trksid",
+        "mkcid",
+        "mkevt",
+        "mkrid",
+        "campid",
+        "toolid",
+        "customid",
+        "hash",
+        "amdata"
+      ],
+      "keep": [
+        "item",
+        "var",
+        "_nkw",
+        "_sacat",
+        "_pgn",
+        "_skc"
+      ]
+    },
+    {
+      "id": "etsy",
+      "name": "Etsy",
+      "domains": [
+        "etsy.com"
+      ],
+      "params": [
+        "click_key",
+        "click_sum",
+        "ref",
+        "srp"
+      ],
+      "keep": [
+        "section_id",
+        "variation0"
+      ]
+    },
+    {
+      "id": "aliexpress",
+      "name": "AliExpress",
+      "domains": [
+        "aliexpress.com",
+        "aliexpress.us"
+      ],
+      "params": [
+        "aff_platform",
+        "aff_trace_key",
+        "aff_short_key",
+        "aff_fcid",
+        "terminal_id",
+        "algo_pvid",
+        "algo_expid",
+        "btsid",
+        "ws_ab_test",
+        "gps-id",
+        "pdp_npi",
+        "pdp_ext_f",
+        "sourcetype",
+        "aem",
+        "spm",
+        "scm"
+      ],
+      "keep": [
+        "gatewayadapt"
+      ]
+    },
+    {
+      "id": "medium",
+      "name": "Medium",
+      "domains": [
+        "medium.com"
+      ],
+      "params": [
+        "source",
+        "gi",
+        "sk"
+      ],
+      "keep": []
+    },
+    {
+      "id": "weixin",
+      "name": "WeChat",
+      "domains": [
+        "mp.weixin.qq.com"
+      ],
+      "params": [
+        "scene",
+        "srcid",
+        "sharer_shareinfo",
+        "sharer_shareinfo_first",
+        "isappinstalled",
+        "clicktime",
+        "enterid",
+        "sessionid",
+        "subscene",
+        "ascene",
+        "devicetype",
+        "version",
+        "nettype",
+        "abtest_cookie",
+        "exportkey",
+        "wx_header",
+        "key",
+        "pass_ticket",
+        "from",
+        "frommsgid"
+      ],
+      "keep": [
+        "chksm",
+        "__biz",
+        "mid",
+        "idx",
+        "sn",
+        "poc_token"
+      ]
+    },
+    {
+      "id": "xhs",
+      "name": "Xiaohongshu",
+      "domains": [
+        "xiaohongshu.com",
+        "xhslink.com"
+      ],
+      "params": [
+        "apptime",
+        "share_from_user_hidden",
+        "appuid",
+        "xhsshare",
+        "share_id",
+        "source"
+      ],
+      "keep": [
+        "xsec_token",
+        "xsec_source"
+      ]
+    },
+    {
+      "id": "steam",
+      "name": "Steam",
+      "domains": [
+        "steampowered.com",
+        "steamcommunity.com"
+      ],
+      "params": [
+        "snr",
+        "ttag",
+        "curator_clanid"
+      ],
+      "keep": []
+    },
+    {
+      "id": "twitch",
+      "name": "Twitch",
+      "domains": [
+        "twitch.tv"
+      ],
+      "params": [
+        "tt_medium",
+        "tt_content",
+        "sr"
+      ],
+      "keep": [
+        "t"
+      ]
+    },
+    {
+      "id": "vimeo",
+      "name": "Vimeo",
+      "domains": [
+        "vimeo.com"
+      ],
+      "params": [
+        "share"
+      ],
+      "keep": [
+        "t"
+      ]
+    },
+    {
+      "id": "soundcloud",
+      "name": "SoundCloud",
+      "domains": [
+        "soundcloud.com"
+      ],
+      "params": [
+        "si",
+        "in"
+      ],
+      "keep": []
+    }
+  ],
+  "redirects": [
+    {
+      "host": "l.facebook.com",
+      "pathPrefix": "/l.php",
+      "targetParam": "u"
+    },
+    {
+      "host": "lm.facebook.com",
+      "pathPrefix": "/l.php",
+      "targetParam": "u"
+    },
+    {
+      "host": "l.instagram.com",
+      "pathPrefix": "/",
+      "targetParam": "u"
+    },
+    {
+      "host": "google.com",
+      "pathPrefix": "/url",
+      "targetParam": "q"
+    },
+    {
+      "host": "youtube.com",
+      "pathPrefix": "/redirect",
+      "targetParam": "q"
+    },
+    {
+      "host": "duckduckgo.com",
+      "pathPrefix": "/l/",
+      "targetParam": "uddg"
+    },
+    {
+      "host": "linkedin.com",
+      "pathPrefix": "/redir/redirect",
+      "targetParam": "url"
+    },
+    {
+      "host": "link.zhihu.com",
+      "pathPrefix": "/",
+      "targetParam": "target"
+    },
+    {
+      "host": "weibo.cn",
+      "pathPrefix": "/sinaurl",
+      "targetParam": "u"
+    },
+    {
+      "host": "douban.com",
+      "pathPrefix": "/link2",
+      "targetParam": "url"
+    },
+    {
+      "host": "slack-redir.net",
+      "pathPrefix": "/link",
+      "targetParam": "url"
+    },
+    {
+      "host": "steamcommunity.com",
+      "pathPrefix": "/linkfilter",
+      "targetParam": "u"
+    }
+  ]
+}

@@ -1,0 +1,342 @@
+//
+//  HistoryPanelController.swift
+//  PasteKit
+//
+//  悬浮面板的宿主：无边框、不抢焦点的 NSPanel + 键盘处理。
+//  面板只创建一次，反复开关都是同一个对象，避免反复构建视图树。
+//
+
+import SwiftUI
+import AppKit
+
+final class PasteKitPanel: NSPanel {
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    override func cancelOperation(_ sender: Any?) {
+        orderOut(nil)
+    }
+}
+
+@MainActor
+final class HistoryPanelController: NSObject, NSWindowDelegate {
+
+    private let panel: PasteKitPanel
+    private let store: HistoryStore
+    let model: HistoryModel
+    private let layout: PanelLayoutStore
+    private let searchReference = SearchFieldReference()
+    private var keyMonitor: Any?
+    private var resignObserver: NSObjectProtocol?
+    private var isVisible = false
+    private var shownAt: Date = .distantPast
+
+    /// 打开设置
+    var onOpenSettings: (() -> Void)?
+
+    init(store: HistoryStore, model: HistoryModel, layout: PanelLayoutStore) {
+        self.store = store
+        self.model = model
+        self.layout = layout
+
+        let rect = NSRect(origin: .zero, size: layout.panelSize)
+        panel = PasteKitPanel(
+            contentRect: rect,
+            styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        super.init()
+
+        panel.isFloatingPanel = true
+        panel.level = .floating
+        // 自己管"失焦即隐藏"，交给系统的话首次点击会被激活流程打断
+        panel.hidesOnDeactivate = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.isMovableByWindowBackground = false
+        panel.animationBehavior = .none
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        panel.delegate = self
+
+        let root = HistoryPanelView(
+            model: model,
+            layout: layout,
+            searchReference: searchReference,
+            store: store,
+            onActivate: { [weak self] item, copyOnly in
+                self?.activate(item, copyOnly: copyOnly, original: false)
+            },
+            onTogglePin: { [weak self] item in
+                self?.model.togglePin(item)
+            },
+            onDelete: { [weak self] item in
+                self?.model.delete(item)
+            },
+            onOpenLink: { item in
+                guard let url = URL(string: item.body) else { return }
+                NSWorkspace.shared.open(url)
+            },
+            onOpenSettings: { [weak self] in
+                self?.hide()
+                self?.onOpenSettings?()
+            },
+            onActivateOriginal: { [weak self] item in
+                self?.activate(item, copyOnly: false, original: true)
+            },
+            onToggleInspector: { [weak self] in
+                self?.toggleInspector()
+            }
+        )
+
+        let hosting = NSHostingView(rootView: root)
+        hosting.autoresizingMask = [.width, .height]
+        panel.contentView = hosting
+
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                // 刚弹出的 250ms 内忽略：这段时间的系统激活/失活抖动不该把面板收走
+                guard Date().timeIntervalSince(self.shownAt) > 0.25 else { return }
+                self.markHidden()
+            }
+        }
+    }
+
+    deinit {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+    }
+
+    // MARK: - 显示 / 隐藏
+
+    var isShowing: Bool { isVisible }
+
+    func toggle() {
+        isVisible ? hide() : show()
+    }
+
+    func show(anchoredTo anchor: NSRect? = nil) {
+        model.prepareForDisplay()
+        position(anchor: anchor)
+        panel.alphaValue = 0
+        model.isVisible = true
+
+        // 先把 App 激活，再上窗口。反过来的话，从"未激活"状态第一次点菜单栏图标，
+        // 窗口会在激活完成前被系统收走，表现就是"第一下没反应"。
+        NSApp.activate()
+        panel.makeKeyAndOrderFront(nil)
+        panel.orderFrontRegardless()
+
+        installKeyMonitor()
+        isVisible = true
+        shownAt = Date()
+
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.13
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().alphaValue = 1
+        }
+
+        focusSearchField()
+        DebugLog.write("panel visible=\(panel.isVisible) key=\(panel.isKeyWindow) firstResponder=\(String(describing: panel.firstResponder)) frame=\(panel.frame)")
+
+        // 从"App 未激活"状态第一次点菜单栏图标时，系统激活偶尔不生效。
+        // 这里补一次自愈：面板还在，但 App 没激活，就再激活一次并把焦点放回搜索框。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            guard let self, self.isVisible, !NSApp.isActive else { return }
+            DebugLog.write("re-activate after show")
+            NSApp.activate()
+            self.panel.makeKeyAndOrderFront(nil)
+            self.focusSearchField()
+        }
+    }
+
+    func hide() {
+        guard isVisible else { return }
+        removeKeyMonitor()
+        isVisible = false
+        model.isVisible = false
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.09
+            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                self?.panel.orderOut(nil)
+                self?.panel.alphaValue = 1
+            }
+        })
+    }
+
+    /// 兜底：万一 App 激活没成功，didResignActive 就不会来，这里按「不再 key 且 App 已失活」收起面板。
+    /// 右键菜单弹出时 App 仍是活跃的，不会误收。
+    func windowDidResignKey(_ notification: Notification) {
+        guard isVisible else { return }
+        guard Date().timeIntervalSince(shownAt) > 0.25 else { return }
+        guard !NSApp.isActive else { return }
+        markHidden()
+    }
+
+    private func markHidden() {
+        guard isVisible else { return }
+        removeKeyMonitor()
+        isVisible = false
+        model.isVisible = false
+        panel.alphaValue = 1
+        panel.orderOut(nil)
+    }
+
+    private func focusSearchField() {
+        guard let field = searchReference.field else {
+            DebugLog.write("搜索框还没建好")
+            return
+        }
+        panel.makeFirstResponder(field)
+
+        // 宿主视图要等一次布局才把 NSTextField 挂进窗口，下一轮 runloop 再兜一次
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if self.panel.firstResponder !== field {
+                self.panel.makeFirstResponder(field)
+            }
+            if let editor = field.currentEditor() {
+                editor.selectedRange = NSRange(location: 0, length: 0)
+            }
+            DebugLog.write("focus -> \(String(describing: self.panel.firstResponder))")
+        }
+    }
+
+    private func position(anchor: NSRect?) {
+        let size = layout.panelSize
+
+        // 锚点所在屏幕优先，其次鼠标所在屏幕，最后主屏
+        let screen = anchor.flatMap { rect in
+            NSScreen.screens.first { $0.frame.intersects(rect) }
+        } ?? NSScreen.screens.first {
+            $0.frame.contains(NSEvent.mouseLocation)
+        } ?? NSScreen.main
+
+        guard let visibleFrame = screen?.visibleFrame else { return }
+
+        let frame = PanelGeometry.frame(
+            panelSize: size,
+            anchor: anchor,
+            visibleFrame: visibleFrame
+        )
+        panel.setFrame(frame, display: false)
+    }
+
+    /// 在双栏检查器与窄版单栏之间切换：保持视觉锚点不动，平滑改变窗口尺寸。
+    private func toggleInspector() {
+        layout.toggle()
+        resizePanel(animated: true)
+    }
+
+    private func resizePanel(animated: Bool) {
+        let visibleFrame = (panel.screen ?? NSScreen.main)?.visibleFrame ?? panel.frame
+        let target = PanelGeometry.resizedFrame(
+            current: panel.frame,
+            newSize: layout.panelSize,
+            visibleFrame: visibleFrame
+        )
+
+        if animated {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.2
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                panel.animator().setFrame(target, display: true)
+            }
+        } else {
+            panel.setFrame(target, display: true)
+        }
+    }
+
+    // MARK: - 键盘
+
+    private func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            guard self.panel.isKeyWindow else { return event }
+            return self.handle(event) ? nil : event
+        }
+    }
+
+    private func removeKeyMonitor() {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+    }
+
+    private func handle(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+
+        switch event.keyCode {
+        case 53: // esc
+            hide()
+            return true
+        case 36, 76: // return / enter
+            guard let item = model.selectedItem else { return true }
+            activate(item, copyOnly: flags.contains(.command), original: flags.contains(.option))
+            return true
+        case 125: // down
+            model.moveSelection(by: 1)
+            return true
+        case 126: // up
+            model.moveSelection(by: -1)
+            return true
+        case 51, 117: // delete
+            guard model.query.isEmpty, let item = model.selectedItem else { return false }
+            model.delete(item)
+            return true
+        case 123: // left：交给搜索框移动光标
+            return false
+        case 124: // right
+            return false
+        default:
+            break
+        }
+
+        if flags.contains(.command), let characters = event.charactersIgnoringModifiers {
+            if characters == "," {
+                hide()
+                onOpenSettings?()
+                return true
+            }
+            // ⌘⇧I：在双栏检查器与窄版单栏之间切换
+            if characters.lowercased() == "i", flags.contains(.shift) {
+                toggleInspector()
+                return true
+            }
+            if let index = Int(characters), (1...9).contains(index) {
+                model.select(index: index - 1)
+                if let item = model.selectedItem {
+                    activate(item, copyOnly: false, original: false)
+                }
+                return true
+            }
+        }
+
+        return false
+    }
+
+    // MARK: - 执行
+
+    private func activate(_ item: ClipboardItem, copyOnly: Bool, original: Bool) {
+        guard PasteboardWriter.write(item, store: store, original: original) else { return }
+        AppEnvironment.shared.monitor.suppressNextChange()
+        store.touch(id: item.id)
+        hide()
+        if !copyOnly && Preferences.shared.pasteAutomatically {
+            PasteboardWriter.deliverToFrontmostApp(delay: 0.08)
+        }
+    }
+}

@@ -1,0 +1,183 @@
+name: Release
+
+# 触发方式：
+#   · 推一个 v* 或 r-* 标签 → 构建 + 签名 + 公证 + 发布 GitHub Release
+#   · 在 Actions 页手动运行 → 只构建产物（artifact），不发布
+on:
+  push:
+    tags:
+      - "v*"
+      - "r-*"
+  workflow_dispatch:
+    inputs:
+      universal:
+        description: "同时构建 Intel (x86_64) 版本"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build & Package
+    # 工程用的是 Xcode 27 的新工程格式（project.xcproj），旧 Xcode 打不开。
+    # macos-latest 目前是 macOS 26 + Xcode 26，要用 GitHub 专门的 xcode-27 镜像（macOS 27 + Xcode 27.2）。
+    runs-on: xcode-27
+    timeout-minutes: 40
+
+    env:
+      # 证书与公证凭据全部来自仓库 Secrets；缺失时自动降级为 ad-hoc 包
+      BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+      P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+      KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+      NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+      NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+      NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+
+    steps:
+      # 这个仓库是 SHA-256 格式，而 checkout 默认建 SHA-1 仓库，fetch 会直接失败
+      # （couldn't find remote ref <sha>）。改成默认建 sha256 仓库即可。
+      # 如果哪天把仓库换回 SHA-1，这一步要一起删掉。
+      - name: Match repository object format
+        run: git config --global init.defaultObjectFormat sha256
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcodebuild -list -project PasteKit.xcodeproj > /dev/null || {
+            echo "::error::这台 runner 的 Xcode 打不开这个工程，需要 Xcode 27 或更高版本"
+            exit 1
+          }
+
+      - name: Run unit tests
+        run: |
+          xcodebuild test \
+            -project PasteKit.xcodeproj \
+            -scheme PasteKit \
+            -destination 'platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -only-testing:PasteKitTests \
+            CODE_SIGNING_ALLOWED=NO
+
+      # ---------- 签名（有证书才走）----------
+      - name: Import signing certificate
+        id: signing
+        if: env.BUILD_CERTIFICATE_BASE64 != ''
+        run: |
+          chmod +x scripts/import-signing-cert.sh
+          source scripts/import-signing-cert.sh
+          echo "identity=$SIGNING_IDENTITY" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare notarization key
+        id: notary
+        if: env.NOTARY_KEY_P8 != ''
+        run: |
+          KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$NOTARY_KEY_P8" > "$KEY_PATH"
+          chmod 600 "$KEY_PATH"
+          echo "path=$KEY_PATH" >> "$GITHUB_OUTPUT"
+
+      # ---------- 打包 ----------
+      - name: Build DMG
+        env:
+          SIGNING_IDENTITY: ${{ steps.signing.outputs.identity }}
+          NOTARY_KEY_PATH: ${{ steps.notary.outputs.path }}
+        run: |
+          chmod +x scripts/make-dmg.sh
+          ARGS=()
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            TAG_VERSION="${GITHUB_REF#refs/tags/}"
+            case "$TAG_VERSION" in
+              v[0-9]*) TAG_VERSION="${TAG_VERSION#v}" ;;   # v1.2.3 -> 1.2.3
+              r-*)     TAG_VERSION="${TAG_VERSION#r-}" ;;  # r-202612051546 -> 202612051546
+            esac
+            export MARKETING_VERSION="$TAG_VERSION"
+            echo "版本号：$MARKETING_VERSION"
+          fi
+          if [[ "${{ inputs.universal }}" == "true" ]]; then
+            ARGS+=(--universal)
+          fi
+          if [[ -n "${SIGNING_IDENTITY:-}" && -n "${NOTARY_KEY_PATH:-}" ]]; then
+            ARGS+=(--notarize)
+            echo "▸ 将签名并公证"
+          elif [[ -n "${SIGNING_IDENTITY:-}" ]]; then
+            echo "▸ 将签名（未配置公证凭据，跳过公证）"
+          else
+            echo "▸ 未配置证书，产出 ad-hoc 包（仅供测试）"
+          fi
+          ./scripts/make-dmg.sh "${ARGS[@]}"
+
+      - name: Verify DMG
+        env:
+          SIGNING_IDENTITY: ${{ steps.signing.outputs.identity }}
+          NOTARY_KEY_PATH: ${{ steps.notary.outputs.path }}
+        run: |
+          DMG="$(ls build/release/PasteKit-*.dmg | head -1)"
+          echo "DMG: $DMG"
+          hdiutil verify "$DMG"
+          MOUNT="$RUNNER_TEMP/mnt"
+          mkdir -p "$MOUNT"
+          hdiutil attach "$DMG" -mountpoint "$MOUNT" -nobrowse -quiet
+          APP="$MOUNT/PasteKit.app"
+          codesign --verify --strict --verbose=2 "$APP" || true
+          if [[ -n "${SIGNING_IDENTITY:-}" ]]; then
+            spctl --assess --type execute --verbose=2 "$APP" || true
+            if [[ -n "${NOTARY_KEY_PATH:-}" ]]; then
+              xcrun stapler validate "$DMG"
+            fi
+          fi
+          /usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$APP/Contents/Info.plist"
+          hdiutil detach "$MOUNT" -quiet
+
+      - name: Write checksum
+        run: |
+          cd build/release
+          shasum -a 256 PasteKit-*.dmg > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PasteKit-dmg
+          path: |
+            build/release/PasteKit-*.dmg
+            build/release/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      # ---------- 打标签时发布 Release ----------
+      - name: Publish GitHub Release
+        # 任何标签都发 Release（v* / r-* 都算），手动运行时不发
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SIGNING_IDENTITY: ${{ steps.signing.outputs.identity }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          DMG="$(ls build/release/PasteKit-*.dmg | head -1)"
+          NOTES="PasteKit ${TAG}
+
+          - 最低系统要求：macOS 14.0
+          - 校验和见附件 SHA256SUMS.txt"
+
+          if [[ -z "${SIGNING_IDENTITY:-}" ]]; then
+            NOTES="$NOTES
+
+          > 这个包没有签名和公证，首次打开请右键 → 打开（或到「隐私与安全性」里点「仍要打开」）。"
+          fi
+
+          gh release create "$TAG" \
+            "$DMG" build/release/SHA256SUMS.txt \
+            --title "PasteKit ${TAG}" \
+            --notes "$NOTES" \
+            --verify-tag || \
+          gh release upload "$TAG" "$DMG" build/release/SHA256SUMS.txt --clobber
