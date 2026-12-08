@@ -34,6 +34,11 @@ final class AppEnvironment {
 
     private var settingsWindow: SettingsWindowController?
     private var statusItem: NSStatusItem?
+    private var workspaceObserver: NSObjectProtocol?
+
+    /// 最近一个非 PasteKit 的前台应用。设置里「屏蔽当前前台应用」用它，
+    /// 因为点开设置时前台已经变成了 PasteKit 自己。
+    private(set) var lastActiveAppBundleID: String?
 
     private init() {
         let directory = AppPaths.supportDirectory
@@ -62,7 +67,17 @@ final class AppEnvironment {
         monitor.onCapture = { [weak self] payload in
             self?.handleCapture(payload)
         }
+        // 隐私配置：黑名单来自设置，暂停状态来自 CapturePolicy
+        monitor.privacyContext = {
+            (Preferences.shared.blockedAppBundleSet, CapturePolicy.shared.isPaused)
+        }
         monitor.start()
+
+        CapturePolicy.shared.onPauseChanged = { [weak self] in
+            self?.refreshStatusItemAppearance()
+        }
+
+        trackFrontmostApplications()
 
         let registered = registerHotkey(Preferences.shared.hotKey)
         DebugLog.write("hotkey \(Preferences.shared.hotKey.displayString) registered=\(registered)")
@@ -74,6 +89,8 @@ final class AppEnvironment {
         if Preferences.shared.showMenuBarIcon {
             installStatusItem()
         }
+
+        backfillOCRIfNeeded()
     }
 
     private func handleCapture(_ payload: CapturedPayload) {
@@ -87,6 +104,73 @@ final class AppEnvironment {
             NSSound(named: "Tink")?.play()
         }
         schedulePruneIfNeeded(for: item)
+
+        // 图片条目在后台跑一次 OCR，把文字建进索引
+        scheduleOCR(for: item)
+    }
+
+    // MARK: - OCR
+
+    private let ocrQueue = DispatchQueue(label: "io.wadegao.pastekit.ocr", qos: .utility)
+
+    private func scheduleOCR(for item: ClipboardItem) {
+        guard Preferences.shared.ocrEnabled,
+              item.kind == .image,
+              item.ocrText == nil,
+              let url = store.blobStore.rawImageURL(for: item) else { return }
+        runOCR(itemID: item.id, url: url)
+    }
+
+    private func runOCR(itemID: Int64, url: URL) {
+        let store = self.store
+        model.ocrInProgress += 1
+        ocrQueue.async { [weak self] in
+            let text = OCREngine.recognizeText(in: url)
+            store.setOCRText(text, for: itemID)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.model.ocrInProgress = max(0, self.model.ocrInProgress - 1)
+                self.model.applyOCRText(text, to: itemID)
+            }
+        }
+    }
+
+    /// 启动时补跑历史图片的 OCR（只补最近的一小批，避免开机就满载）
+    private func backfillOCRIfNeeded() {
+        guard Preferences.shared.ocrEnabled else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self else { return }
+            for item in self.store.imagesMissingOCR(limit: 8) {
+                guard let url = self.store.blobStore.rawImageURL(for: item) else { continue }
+                self.runOCR(itemID: item.id, url: url)
+            }
+        }
+    }
+
+    /// 图片条目「提取文字并粘贴」：识别完成后直接写剪贴板并投递 ⌘V
+    func recognizeAndPaste(itemID: Int64, url: URL) {
+        let store = self.store
+        model.ocrInProgress += 1
+        ocrQueue.async { [weak self] in
+            let text = OCREngine.recognizeText(in: url)
+            store.setOCRText(text, for: itemID)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.model.ocrInProgress = max(0, self.model.ocrInProgress - 1)
+                self.model.applyOCRText(text, to: itemID)
+
+                guard let text, !text.isEmpty else {
+                    // 没识别出文字，给一声轻提示，避免用户以为没反应
+                    NSSound.beep()
+                    return
+                }
+                PasteboardWriter.write(text: text)
+                self.monitor.suppressNextChange()
+                if Preferences.shared.pasteAutomatically {
+                    PasteboardWriter.deliverToFrontmostApp(delay: 0.08)
+                }
+            }
+        }
     }
 
     /// 复制到的是带追踪参数的链接时，直接把系统剪贴板换成干净版本。
@@ -169,23 +253,69 @@ final class AppEnvironment {
         // 固定方形长度：不同显示器（含外接屏）菜单栏高度不一致时不会被压扁或裁切
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            button.image = MenuBarIcon.make()
+            button.image = MenuBarIcon.make(paused: CapturePolicy.shared.isPaused)
             button.imagePosition = .imageOnly
             button.imageScaling = .scaleProportionallyDown
             button.target = self
             button.action = #selector(statusItemClicked(_:))
             // 用 mouseDown 而不是 mouseUp：App 未激活时第一次点击不会被系统激活流程吞掉
             button.sendAction(on: [.leftMouseDown, .rightMouseDown])
-            button.toolTip = "PasteKit · 剪贴板历史"
             button.setAccessibilityLabel("PasteKit")
         }
         statusItem = item
+        refreshStatusItemAppearance()
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
             if let window = item.button?.window {
                 DebugLog.write("status item frame=\(window.frame) screen=\(String(describing: window.screen?.frame))")
             }
         }
+    }
+
+    /// 暂停状态会改变图标透明度与提示文字
+    private func refreshStatusItemAppearance() {
+        guard let button = statusItem?.button else { return }
+        let paused = CapturePolicy.shared.isPaused
+        button.image = MenuBarIcon.make(paused: paused)
+        button.toolTip = paused
+            ? "PasteKit · 记录已暂停，点击恢复"
+            : "PasteKit · 剪贴板历史"
+    }
+
+    // MARK: - 暂停记录
+
+    /// 记录最近一个非本应用的前台 App，供「屏蔽当前前台应用」使用
+    private func trackFrontmostApplications() {
+        if let current = NSWorkspace.shared.frontmostApplication {
+            recordActiveApp(current)
+        }
+        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            MainActor.assumeIsolated {
+                self?.recordActiveApp(app)
+            }
+        }
+    }
+
+    private func recordActiveApp(_ app: NSRunningApplication) {
+        // 只要「有 Dock 图标」的普通应用。系统后台进程（UserNotificationCenter、
+        // ControlCenter 之类）不该出现在黑名单候选里。
+        guard app.activationPolicy == .regular,
+              let bundle = app.bundleIdentifier,
+              bundle != Bundle.main.bundleIdentifier else { return }
+        lastActiveAppBundleID = bundle
+    }
+    func pauseCapture(minutes: Double) {
+        CapturePolicy.shared.pause(minutes: minutes)
+        if model.isVisible { model.reload() }
+    }
+
+    func resumeCapture() {
+        CapturePolicy.shared.resume()
     }
 
     @objc private func statusItemClicked(_ sender: Any?) {
@@ -212,6 +342,31 @@ final class AppEnvironment {
 
         menu.addItem(.separator())
 
+        // 暂停 / 无痕模式
+        let policy = CapturePolicy.shared
+        if policy.isPaused {
+            let resume = NSMenuItem(title: "恢复记录", action: #selector(menuResumeCapture), keyEquivalent: "")
+            resume.target = self
+            menu.addItem(resume)
+        } else {
+            let pauseItem = NSMenuItem(title: "暂停记录", action: nil, keyEquivalent: "")
+            let submenu = NSMenu()
+            for minutes in [5.0, 15.0, 30.0, 60.0] {
+                let entry = NSMenuItem(
+                    title: "\(Int(minutes)) 分钟",
+                    action: #selector(menuPauseCapture(_:)),
+                    keyEquivalent: ""
+                )
+                entry.tag = Int(minutes)
+                entry.target = self
+                submenu.addItem(entry)
+            }
+            pauseItem.submenu = submenu
+            menu.addItem(pauseItem)
+        }
+
+        menu.addItem(.separator())
+
         let quit = NSMenuItem(title: "退出 PasteKit", action: #selector(menuQuit), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
@@ -224,6 +379,8 @@ final class AppEnvironment {
     @objc private func menuOpenPanel() { showPanel(anchoredToStatusItem: statusItem) }
     @objc private func menuOpenSettings() { showSettings() }
     @objc private func menuQuit() { NSApp.terminate(nil) }
+    @objc private func menuPauseCapture(_ sender: NSMenuItem) { pauseCapture(minutes: Double(sender.tag)) }
+    @objc private func menuResumeCapture() { resumeCapture() }
 
     // MARK: - 设置窗口
 

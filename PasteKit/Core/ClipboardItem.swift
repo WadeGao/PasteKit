@@ -33,6 +33,19 @@ enum ClipboardKind: Int, Codable, Sendable, CaseIterable {
     }
 }
 
+/// 富文本的原始格式。粘贴时若用户要求保留格式，就按这里写回剪贴板。
+enum RichTextKind: String, Codable, Sendable {
+    case rtf
+    case html
+
+    var pasteboardType: NSPasteboard.PasteboardType {
+        switch self {
+        case .rtf: .rtf
+        case .html: .html
+        }
+    }
+}
+
 struct ClipboardItem: Identifiable, Sendable, Equatable {
     var id: Int64
     var kind: ClipboardKind
@@ -55,6 +68,12 @@ struct ClipboardItem: Identifiable, Sendable, Equatable {
     var isSanitized: Bool
     var fingerprint: String
 
+    /// 图片条目离线 OCR 出来的文字，同时用于搜索索引
+    var ocrText: String?
+    /// 富文本原始数据（.rtf / .html）的文件名，用于「保留格式粘贴」
+    var richFile: String?
+    var richType: RichTextKind?
+
     init(
         id: Int64 = 0,
         kind: ClipboardKind,
@@ -70,7 +89,10 @@ struct ClipboardItem: Identifiable, Sendable, Equatable {
         useCount: Int = 0,
         byteSize: Int = 0,
         isSanitized: Bool = false,
-        fingerprint: String = ""
+        fingerprint: String = "",
+        ocrText: String? = nil,
+        richFile: String? = nil,
+        richType: RichTextKind? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -87,6 +109,9 @@ struct ClipboardItem: Identifiable, Sendable, Equatable {
         self.byteSize = byteSize
         self.isSanitized = isSanitized
         self.fingerprint = fingerprint
+        self.ocrText = ocrText
+        self.richFile = richFile
+        self.richType = richType
     }
 }
 
@@ -197,6 +222,38 @@ extension ClipboardItem {
 
     var fileURLs: [URL] {
         body.split(separator: "\n").compactMap { URL(string: String($0)) }
+    }
+
+    // MARK: OCR 与富文本
+
+    /// 是否带有 OCR 文字（图片条目才有意义）
+    var hasOCRText: Bool {
+        guard let ocrText else { return false }
+        return !ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// OCR 文字的单行摘要，用于列表副标题
+    var ocrSummary: String? {
+        guard hasOCRText, let ocrText else { return nil }
+        let flattened = ocrText
+            .replacingOccurrences(of: "\n", with: " ")
+            .split(separator: " ", omittingEmptySubsequences: true)
+            .joined(separator: " ")
+        guard !flattened.isEmpty else { return nil }
+        return flattened.count > 40 ? String(flattened.prefix(40)) + "…" : flattened
+    }
+
+    /// 是否保存了可还原格式的富文本
+    var hasRichText: Bool {
+        richFile != nil && richType != nil
+    }
+
+    /// 参与搜索的全部文本（正文 + 来源应用 + OCR）
+    var searchableText: String {
+        var parts = [body]
+        if let sourceApp, !sourceApp.isEmpty { parts.append(sourceApp) }
+        if let ocrText, !ocrText.isEmpty { parts.append(ocrText) }
+        return parts.joined(separator: "\n")
     }
 }
 

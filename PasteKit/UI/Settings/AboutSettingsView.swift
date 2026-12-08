@@ -42,6 +42,7 @@ struct AboutSettingsView: View {
                 shortcutRow("展开 / 收起右侧预览", keys: ["⌘", "⇧", "I"])
                 shortcutRow("上下选择记录", keys: ["↑", "↓"])
                 shortcutRow("粘贴到当前应用", keys: ["⏎"])
+                shortcutRow("粘贴为纯文本", keys: ["⇧", "⏎"])
                 shortcutRow("仅复制不粘贴", keys: ["⌘", "⏎"])
                 shortcutRow("粘贴消毒前的原文", keys: ["⌥", "⏎"])
                 shortcutRow("快速粘贴前 9 条", keys: ["⌘", "1–9"])

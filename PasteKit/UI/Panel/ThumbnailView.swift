@@ -127,6 +127,8 @@ struct ImageDetailPreview: View {
 
     let rawURL: URL?
     let fallbackURL: URL?
+    /// 下方还要显示 OCR 文字时，把图片压矮一些，避免正文被挤出可视区
+    var maxHeight: CGFloat = 190
 
     @State private var image: NSImage?
     @State private var pixelSize: CGSize?
@@ -157,7 +159,7 @@ struct ImageDetailPreview: View {
                         .controlSize(.small)
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 150, maxHeight: 230)
+            .frame(maxWidth: .infinity, minHeight: 110, maxHeight: maxHeight)
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(.separator, lineWidth: 0.5)

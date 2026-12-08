@@ -167,20 +167,6 @@ mkdir -p "$STAGE"
 cp -R "$APP_PATH" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 
-cat > "$STAGE/安装说明.txt" <<'TXT'
-PasteKit 安装说明
-================
-
-1. 把 PasteKit.app 拖到右侧的 Applications（应用程序）文件夹。
-2. 首次打开：在「应用程序」里右键点 PasteKit → 打开，再点「打开」确认。
-   （也可以在「系统设置 → 隐私与安全性」页面底部点「仍要打开」。）
-3. 首次运行后，在「系统设置 → 隐私与安全性 → 辅助功能」里勾选 PasteKit，
-   这样按 ⏎ 才能把内容直接粘贴到当前应用；不授权也能用，只是会变成「复制到剪贴板」。
-4. 默认快捷键 ⇧⌘V 呼出面板，可在 PasteKit 设置里修改。
-
-PasteKit 完全离线运行，不联网、不上传任何剪贴板内容。
-TXT
-
 # ---------- 生成 DMG ----------
 echo "生成 DMG…"
 # diskutil 是 macOS 26 起的新接口，老系统退回 hdiutil

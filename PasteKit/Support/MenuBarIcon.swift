@@ -35,13 +35,18 @@ enum MenuBarIcon {
     ///    两边都是原生像素，不需要系统重采样。
     /// 3. **固定画布**：无论符号固有尺寸如何，输出永远是 18×18pt。
     static func make() -> NSImage? {
+        make(paused: false)
+    }
+
+    /// paused 为 true 时把图标画淡，配合「记录已暂停」的提示。
+    static func make(paused: Bool) -> NSImage? {
         let configuration = NSImage.SymbolConfiguration(pointSize: symbolPointSize, weight: .regular)
         guard let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: "PasteKit")?
             .withSymbolConfiguration(configuration) else { return nil }
 
         let image = NSImage(size: canvasSize)
         for scale in [CGFloat(1), bitmapScale] {
-            guard let rep = renderRepresentation(symbol: symbol, scale: scale) else { return nil }
+            guard let rep = renderRepresentation(symbol: symbol, scale: scale, paused: paused) else { return nil }
             image.addRepresentation(rep)
         }
         image.isTemplate = true
@@ -49,7 +54,7 @@ enum MenuBarIcon {
     }
 
     /// 把符号画进指定倍率的位图。
-    static func renderRepresentation(symbol: NSImage, scale: CGFloat) -> NSBitmapImageRep? {
+    static func renderRepresentation(symbol: NSImage, scale: CGFloat, paused: Bool = false) -> NSBitmapImageRep? {
         let pixelWidth = Int((canvasSize.width * scale).rounded())
         let pixelHeight = Int((canvasSize.height * scale).rounded())
         guard pixelWidth > 0, pixelHeight > 0,
@@ -82,7 +87,11 @@ enum MenuBarIcon {
                                height: symbolSize.height * fit)
             let origin = NSPoint(x: inset.midX - drawn.width / 2,
                                  y: inset.midY - drawn.height / 2)
-            symbol.draw(in: NSRect(origin: origin, size: drawn))
+            // 暂停时降低不透明度，一眼能看出当前没有在记录
+            symbol.draw(in: NSRect(origin: origin, size: drawn),
+                        from: .zero,
+                        operation: .sourceOver,
+                        fraction: paused ? 0.38 : 1.0)
         }
 
         NSGraphicsContext.restoreGraphicsState()

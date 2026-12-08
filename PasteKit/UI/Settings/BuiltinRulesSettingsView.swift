@@ -100,7 +100,7 @@ struct BuiltinRulesSettingsView: View {
         } header: {
             Text("规则来源")
         } footer: {
-            Text("规则为纯 JSON 格式，修改后点击「重新加载」即可热生效。放置于 ~/Library/Application Support/PasteKit/BuiltinRules.json 的文件优先于内置规则。")
+            Text("改完 JSON 点「重新加载」即生效，无需重新编译")
         }
     }
 
@@ -127,14 +127,14 @@ struct BuiltinRulesSettingsView: View {
             scopeDisclosureRow(
                 id: BuiltinRules.globalScopeID,
                 title: "全局追踪参数",
-                subtitle: "\(BuiltinRules.sortedGlobalParams.count) 个参数 · 对任意网站生效",
+                subtitle: "\(BuiltinRules.sortedGlobalParams.count) 个参数",
                 tokens: BuiltinRules.sortedGlobalParams
             )
 
             scopeDisclosureRow(
                 id: BuiltinRules.redirectScopeID,
                 title: "跳转链接还原",
-                subtitle: "\(BuiltinRules.redirects.count) 条规则 · 还原外链中转包装",
+                subtitle: "\(BuiltinRules.redirects.count) 条规则",
                 tokens: BuiltinRules.redirects.map { "\($0.host)\($0.pathPrefix)" }
             )
         } header: {
@@ -176,7 +176,7 @@ struct BuiltinRulesSettingsView: View {
             TextField(
                 "",
                 text: $searchText,
-                prompt: Text("搜索站点、域名或参数（如 bilibili、utm、asin）")
+                prompt: Text("搜索站点、域名或参数")
             )
             .textFieldStyle(.roundedBorder)
             .labelsHidden()

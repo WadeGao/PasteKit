@@ -83,11 +83,28 @@ enum SnapshotMode {
             render(panel, size: wideSize, name: "panel-text", in: outputDirectory)
         }
 
-        // 图片记录：展示大图预览
+        // 图片记录：展示大图预览与 OCR 文字卡片
         if let imageItem = model.items.first(where: { $0.kind == .image }) {
             model.select(id: imageItem.id)
             render(panel, size: wideSize, name: "panel-image", in: outputDirectory)
         }
+
+        // 片段模式：列表 + 编辑器
+        model.filter = .snippets
+        if let firstSnippet = model.filteredSnippets.first {
+            model.selectSnippet(id: firstSnippet.id)
+        }
+        render(panel, size: wideSize, name: "panel-snippets", in: outputDirectory)
+        render(panel, size: wideSize, name: "panel-snippets-dark", in: outputDirectory, appearance: .darkAqua)
+
+        // 标签筛选：只看 #工作
+        model.selectedTag = "工作"
+        if let first = model.filteredSnippets.first {
+            model.selectSnippet(id: first.id)
+        }
+        render(panel, size: wideSize, name: "panel-snippets-tag", in: outputDirectory)
+        model.selectedTag = nil
+        model.filter = .all
 
         // 窄版单栏形态
         let narrowLayout = PanelLayoutStore(showsInspector: false)
@@ -207,7 +224,7 @@ enum SnapshotMode {
             _ = offset
         }
 
-        // 一条图片记录
+        // 一条图片记录（带 OCR 结果，用于展示「图片里的文字」卡片）
         if let imageData = makeSampleImage() {
             var payload = CapturedPayload(
                 kind: .image,
@@ -220,8 +237,25 @@ enum SnapshotMode {
                 fingerprint: Fingerprint.make(kind: .image, body: "", imageData: imageData)
             )
             payload.imagePNG = imageData
-            _ = store.insert(payload)
+            if let item = store.insert(payload) {
+                store.setOCRText("Q4 营收 ¥1,284,000\n环比 +18.4%\n主要来自订阅收入", for: item.id)
+            }
         }
+
+        // 常用片段
+        _ = store.saveSnippet(Snippet(title: "工作邮箱", body: "wade@example.com", group: "常用", tags: ["工作", "常用"]))
+        _ = store.saveSnippet(Snippet(
+            title: "发票抬头",
+            body: "公司名称：某某科技有限公司\n税号：91310000XXXXXXXXXX",
+            group: "常用",
+            tags: ["财务"]
+        ))
+        _ = store.saveSnippet(Snippet(
+            title: "代码审查 Prompt",
+            body: "请审查下面这段代码，重点关注：\n1. 边界条件\n2. 错误处理\n3. 命名与可读性",
+            group: "Prompt",
+            tags: ["Prompt", "工作"]
+        ))
 
         _ = now
         return store

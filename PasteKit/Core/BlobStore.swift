@@ -16,6 +16,7 @@ final class BlobStore {
     let root: URL
     private let blobs: URL
     private let thumbs: URL
+    private let rich: URL
 
     private static let thumbMaxPixel = 420
 
@@ -23,9 +24,11 @@ final class BlobStore {
         self.root = root
         self.blobs = root.appendingPathComponent("Blobs", isDirectory: true)
         self.thumbs = root.appendingPathComponent("Thumbs", isDirectory: true)
+        self.rich = root.appendingPathComponent("Rich", isDirectory: true)
         let fm = FileManager.default
         try? fm.createDirectory(at: blobs, withIntermediateDirectories: true)
         try? fm.createDirectory(at: thumbs, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: rich, withIntermediateDirectories: true)
     }
 
     // MARK: - 写入
@@ -79,8 +82,30 @@ final class BlobStore {
         )
     }
 
-    private static func makeThumbnail(from source: CGImageSource, maxPixel: Int) -> CGImage? {
-        let options: [CFString: Any] = [
+    // MARK: - 富文本
+
+    /// 把富文本原始数据（.rtf / .html）落盘，返回文件名。
+    /// 用于「保留格式粘贴」：纯文本仍然存在 items.body 里，这里只是额外保留一份原文。
+    func storeRichText(data: Data, fingerprint: String, kind: RichTextKind) -> String? {
+        let file = "\(fingerprint).\(kind.rawValue)"
+        let url = rich.appendingPathComponent(file)
+        if FileManager.default.fileExists(atPath: url.path) { return file }
+        do {
+            try data.write(to: url, options: .atomic)
+            return file
+        } catch {
+            NSLog("PasteKit 保存富文本失败: \(error)")
+            return nil
+        }
+    }
+
+    func richURL(for item: ClipboardItem) -> URL? {
+        guard let file = item.richFile else { return nil }
+        let url = rich.appendingPathComponent(file)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    private static func makeThumbnail(from source: CGImageSource, maxPixel: Int) -> CGImage? {        let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixel,
@@ -124,20 +149,21 @@ final class BlobStore {
         let fm = FileManager.default
         if let file = item.imageFile { try? fm.removeItem(at: blobs.appendingPathComponent(file)) }
         if let thumb = item.thumbFile { try? fm.removeItem(at: thumbs.appendingPathComponent(thumb)) }
+        if let richFile = item.richFile { try? fm.removeItem(at: rich.appendingPathComponent(richFile)) }
     }
 
     func removeAllBlobs() {
         let fm = FileManager.default
-        try? fm.removeItem(at: blobs)
-        try? fm.removeItem(at: thumbs)
-        try? fm.createDirectory(at: blobs, withIntermediateDirectories: true)
-        try? fm.createDirectory(at: thumbs, withIntermediateDirectories: true)
+        for directory in [blobs, thumbs, rich] {
+            try? fm.removeItem(at: directory)
+            try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
     }
 
     /// 删掉数据库里已经不存在的孤儿文件
     func collectGarbage(referenced: Set<String>) {
         let fm = FileManager.default
-        for directory in [blobs, thumbs] {
+        for directory in [blobs, thumbs, rich] {
             guard let files = try? fm.contentsOfDirectory(atPath: directory.path) else { continue }
             for name in files where !referenced.contains(name) {
                 try? fm.removeItem(at: directory.appendingPathComponent(name))
@@ -148,7 +174,7 @@ final class BlobStore {
     var totalBytes: Int {
         let fm = FileManager.default
         var total = 0
-        for directory in [blobs, thumbs] {
+        for directory in [blobs, thumbs, rich] {
             guard let files = try? fm.contentsOfDirectory(atPath: directory.path) else { continue }
             for name in files {
                 let attrs = try? fm.attributesOfItem(atPath: directory.appendingPathComponent(name).path)

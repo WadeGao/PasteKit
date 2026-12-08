@@ -14,7 +14,8 @@ final class HistoryStore {
     let blobStore: BlobStore
     let directory: URL
 
-    private let lock = NSRecursiveLock()
+    /// 供同模块的扩展（片段等）共用同一把锁
+    let lock = NSRecursiveLock()
 
     private var insertStatement: SQLiteStatement?
     private var touchStatement: SQLiteStatement?
@@ -36,6 +37,8 @@ final class HistoryStore {
         touchStatement = nil
         fingerprintStatement = nil
     }
+
+    // MARK: - 建表与迁移
 
     private static func migrate(_ db: SQLiteDatabase) throws {
         try db.execute("""
@@ -60,6 +63,45 @@ final class HistoryStore {
         try db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_items_fingerprint ON items(fingerprint);")
         try db.execute("CREATE INDEX IF NOT EXISTS idx_items_updated ON items(updated_at DESC);")
         try db.execute("CREATE INDEX IF NOT EXISTS idx_items_pinned ON items(pinned DESC, updated_at DESC);")
+
+        // v2：OCR 文字索引 + 富文本原始数据
+        try addColumnIfNeeded(db, table: "items", column: "ocr_text", definition: "TEXT")
+        try addColumnIfNeeded(db, table: "items", column: "rich_file", definition: "TEXT")
+        try addColumnIfNeeded(db, table: "items", column: "rich_type", definition: "TEXT")
+
+        // 常用片段独立成表，不受历史条数上限裁剪
+        try db.execute("""
+        CREATE TABLE IF NOT EXISTS snippets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL DEFAULT '',
+            body TEXT NOT NULL DEFAULT '',
+            group_name TEXT NOT NULL DEFAULT '',
+            use_count INTEGER NOT NULL DEFAULT 0,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL
+        );
+        """)
+        try db.execute("CREATE INDEX IF NOT EXISTS idx_snippets_group ON snippets(group_name, updated_at DESC);")
+
+        // v3：片段多标签（JSON 数组字符串）
+        try addColumnIfNeeded(db, table: "snippets", column: "tags", definition: "TEXT")
+    }
+
+    /// SQLite 没有 `ADD COLUMN IF NOT EXISTS`，只能先查 PRAGMA。
+    private static func addColumnIfNeeded(
+        _ db: SQLiteDatabase,
+        table: String,
+        column: String,
+        definition: String
+    ) throws {
+        let stmt = try db.prepare("PRAGMA table_info(\(table));")
+        var exists = false
+        while try stmt.step() {
+            // 第 1 列是列名
+            if stmt.text(1) == column { exists = true; break }
+        }
+        guard !exists else { return }
+        try db.execute("ALTER TABLE \(table) ADD COLUMN \(column) \(definition);")
     }
 
     // MARK: - 写入
@@ -77,6 +119,11 @@ final class HistoryStore {
             imageFile = stored.file
             thumbFile = stored.thumb
             byteSize = stored.byteSize
+        }
+
+        var richFile: String?
+        if let richData = payload.richData, let richKind = payload.richType {
+            richFile = blobStore.storeRichText(data: richData, fingerprint: payload.fingerprint, kind: richKind)
         }
 
         let now = Date()
@@ -102,6 +149,8 @@ final class HistoryStore {
             stmt.bind(12, byteSize)
             stmt.bind(13, payload.isSanitized ? 1 : 0)
             stmt.bind(14, payload.fingerprint)
+            if let richFile { stmt.bind(15, richFile) } else { stmt.bindNull(15) }
+            if let richType = payload.richType { stmt.bind(16, richType.rawValue) } else { stmt.bindNull(16) }
             try stmt.step()
 
             return ClipboardItem(
@@ -119,7 +168,10 @@ final class HistoryStore {
                 useCount: 0,
                 byteSize: byteSize,
                 isSanitized: payload.isSanitized,
-                fingerprint: payload.fingerprint
+                fingerprint: payload.fingerprint,
+                ocrText: nil,
+                richFile: richFile,
+                richType: payload.richType
             )
         } catch {
             NSLog("PasteKit 写入失败: \(error)")
@@ -130,8 +182,8 @@ final class HistoryStore {
     private func preparedInsert() throws -> SQLiteStatement {
         if let insertStatement { return insertStatement }
         let stmt = try database.prepare("""
-        INSERT INTO items (kind, body, raw_body, image_file, thumb_file, source_app, source_bundle, created_at, updated_at, pinned, use_count, byte_size, sanitized, fingerprint)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        INSERT INTO items (kind, body, raw_body, image_file, thumb_file, source_app, source_bundle, created_at, updated_at, pinned, use_count, byte_size, sanitized, fingerprint, rich_file, rich_type)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """)
         insertStatement = stmt
         return stmt
@@ -170,7 +222,7 @@ final class HistoryStore {
     private static let previewLength = 8192
 
     private static var columns: String {
-        "id, kind, substr(body, 1, \(previewLength)) AS body, raw_body, image_file, thumb_file, source_app, source_bundle, created_at, updated_at, pinned, use_count, byte_size, sanitized, fingerprint"
+        "id, kind, substr(body, 1, \(previewLength)) AS body, raw_body, image_file, thumb_file, source_app, source_bundle, created_at, updated_at, pinned, use_count, byte_size, sanitized, fingerprint, ocr_text, rich_file, rich_type"
     }
 
     /// 完整正文（列表里拿到的是预览片段）
@@ -211,14 +263,21 @@ final class HistoryStore {
         var result: [ClipboardItem] = []
         do {
             var sql = "SELECT \(Self.columns) FROM items WHERE 1 = 1"
-            if !trimmed.isEmpty { sql += " AND instr(lower(body), lower(?)) > 0" }
+            // 正文、来源应用、OCR 文字都参与匹配
+            if !trimmed.isEmpty {
+                sql += " AND (instr(lower(body), lower(?)) > 0"
+                sql += " OR instr(lower(ifnull(source_app, '')), lower(?)) > 0"
+                sql += " OR instr(lower(ifnull(ocr_text, '')), lower(?)) > 0)"
+            }
             if kind != nil { sql += " AND kind = ?" }
             sql += " ORDER BY pinned DESC, updated_at DESC LIMIT ?;"
             let stmt = try database.prepare(sql)
             var index: Int32 = 1
             if !trimmed.isEmpty {
-                stmt.bind(index, trimmed)
-                index += 1
+                for _ in 0..<3 {
+                    stmt.bind(index, trimmed)
+                    index += 1
+                }
             }
             if let kind {
                 stmt.bind(index, kind.rawValue)
@@ -261,6 +320,39 @@ final class HistoryStore {
             }
         } catch { }
         return 0
+    }
+
+    // MARK: - OCR 索引
+
+    /// 把识别出的文字写回条目，供之后搜索命中。
+    func setOCRText(_ text: String?, for id: Int64) {
+        lock.lock(); defer { lock.unlock() }
+        do {
+            let stmt = try database.prepare("UPDATE items SET ocr_text = ? WHERE id = ?;")
+            if let text, !text.isEmpty { stmt.bind(1, text) } else { stmt.bindNull(1) }
+            stmt.bind(2, id)
+            try stmt.step()
+        } catch {
+            NSLog("PasteKit 写入 OCR 失败: \(error)")
+        }
+    }
+
+    /// 还没跑过 OCR 的图片条目（用于启动时补索引）
+    func imagesMissingOCR(limit: Int = 12) -> [ClipboardItem] {
+        lock.lock(); defer { lock.unlock() }
+        var result: [ClipboardItem] = []
+        do {
+            let stmt = try database.prepare("""
+            SELECT \(Self.columns) FROM items
+            WHERE kind = \(ClipboardKind.image.rawValue) AND ocr_text IS NULL
+            ORDER BY updated_at DESC LIMIT ?;
+            """)
+            stmt.bind(1, limit)
+            while try stmt.step() { result.append(Self.decode(stmt)) }
+        } catch {
+            NSLog("PasteKit 查询待 OCR 条目失败: \(error)")
+        }
+        return result
     }
 
     // MARK: - 修改
@@ -336,10 +428,11 @@ final class HistoryStore {
         lock.lock(); defer { lock.unlock() }
         var referenced = Set<String>()
         do {
-            let stmt = try database.prepare("SELECT image_file, thumb_file FROM items;")
+            let stmt = try database.prepare("SELECT image_file, thumb_file, rich_file FROM items;")
             while try stmt.step() {
                 if let file = stmt.text(0) { referenced.insert(file) }
                 if let thumb = stmt.text(1) { referenced.insert(thumb) }
+                if let rich = stmt.text(2) { referenced.insert(rich) }
             }
         } catch { return }
         blobStore.collectGarbage(referenced: referenced)
@@ -363,7 +456,10 @@ final class HistoryStore {
             useCount: stmt.int(11),
             byteSize: stmt.int(12),
             isSanitized: stmt.bool(13),
-            fingerprint: stmt.text(14) ?? ""
+            fingerprint: stmt.text(14) ?? "",
+            ocrText: stmt.text(15),
+            richFile: stmt.text(16),
+            richType: stmt.text(17).flatMap(RichTextKind.init(rawValue:))
         )
     }
 }

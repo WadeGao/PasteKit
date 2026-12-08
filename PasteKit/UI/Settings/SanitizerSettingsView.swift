@@ -37,30 +37,27 @@ struct SanitizerSettingsView: View {
         Section {
             Toggle(isOn: $prefs.sanitizeLinks) {
                 Text("复制链接时自动消毒")
-                Text("开启后，带追踪参数的链接在写入历史前就会被自动清理")
             }
 
             Toggle(isOn: $prefs.rewriteClipboard) {
                 Text("直接改写系统剪贴板")
-                Text("不经过面板直接 ⌘V 也会粘出干净链接；关闭则仅在历史里保留消毒版本")
+                Text("不打开面板直接 ⌘V 也是干净链接")
             }
             .disabled(!prefs.sanitizeLinks)
 
             Toggle(isOn: $prefs.sanitizeBuiltinRules) {
                 Text("使用内置规则")
-                Text("覆盖 \(BuiltinRules.globalParams.count) 个全局参数与 \(BuiltinRules.sites.count) 个常见站点（可在「内置规则」按站点单独关闭）")
+                Text("\(BuiltinRules.globalParams.count) 个参数 · \(BuiltinRules.sites.count) 个站点")
             }
             .disabled(!prefs.sanitizeLinks)
 
             Toggle(isOn: $prefs.sanitizeUnwrapRedirects) {
                 Text("展开跳转链接")
-                Text("识别 Facebook / Google / 知乎等中转链接并还原真实目标地址")
             }
             .disabled(!prefs.sanitizeLinks)
 
             Toggle(isOn: $prefs.sanitizeFragment) {
                 Text("清理锚点追踪")
-                Text("去掉 #:~:text= 等定位追踪片段")
             }
             .disabled(!prefs.sanitizeLinks)
         } header: {
@@ -94,7 +91,7 @@ struct SanitizerSettingsView: View {
                 .controlSize(.small)
             }
         } footer: {
-            Text("域名支持子域匹配：填写 example.com 会匹配它本身及所有子域。多个参数请用逗号分隔。")
+            Text("example.com 同时匹配它的所有子域")
         }
     }
 
@@ -218,7 +215,6 @@ struct SanitizerSettingsView: View {
                 }
             } label: {
                 Text("测试链接")
-                Text("输入后即时按当前规则消毒，不写入历史记录")
             }
 
             if let result = testResult {
@@ -284,12 +280,12 @@ struct SanitizerSettingsView: View {
                 }
                 .padding(.vertical, 4)
             } else if !testInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text("输入内容不是有效链接，请以 http://、https:// 或 www. 开头。")
+                Text("不是有效链接")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         } header: {
-            Text("试一试（规则沙盒）")
+            Text("试一试")
         }
     }
 

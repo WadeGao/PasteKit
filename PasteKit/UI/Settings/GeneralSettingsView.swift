@@ -29,7 +29,6 @@ struct GeneralSettingsView: View {
                     .frame(width: 120, height: 24)
                 } label: {
                     Text("全局快捷键")
-                    Text("在任意应用中按下此组合键即可呼出剪贴板面板")
                 }
 
                 if let hotkeyError {
@@ -44,9 +43,6 @@ struct GeneralSettingsView: View {
             Section {
                 Toggle(isOn: $prefs.pasteAutomatically) {
                     Text("选中后自动粘贴")
-                    Text(accessibilityTrusted
-                        ? "自动模拟 ⌘V 将内容粘贴到当前应用光标位置"
-                        : "需要「辅助功能」权限才能直接模拟粘贴")
                 }
 
                 if !accessibilityTrusted {
@@ -64,14 +60,19 @@ struct GeneralSettingsView: View {
 
                 Toggle(isOn: $prefs.trackSourceApp) {
                     Text("记录来源应用")
-                    Text("在每条剪贴板记录下方标注复制来源 App")
                 }
+
+                Toggle(isOn: $prefs.pastePlainTextByDefault) {
+                    Text("默认粘贴为纯文本")
+                    Text("⏎ 与 ⇧⏎ 都去掉字体与背景色")
+                }
+                .disabled(!prefs.preserveRichText)
 
                 Toggle("复制时播放提示音", isOn: $prefs.soundOnCapture)
 
                 Toggle(isOn: $prefs.showMenuBarIcon) {
                     Text("在菜单栏显示图标")
-                    Text("关闭后仅可通过全局快捷键呼出面板")
+                    Text("关闭后只能靠快捷键呼出")
                 }
                 .onChange(of: prefs.showMenuBarIcon) { _, newValue in
                     AppEnvironment.shared.setStatusItemVisible(newValue)
@@ -111,7 +112,7 @@ struct GeneralSettingsView: View {
                     .controlSize(.small)
                 } label: {
                     Text("清空历史记录")
-                    Text("删除所有未置顶的记录（置顶项会被保留），此操作不可撤销")
+                    Text("置顶项会保留，不可撤销")
                 }
             } header: {
                 Text("存储")

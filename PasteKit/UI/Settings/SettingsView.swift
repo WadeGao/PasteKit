@@ -9,13 +9,14 @@
 import SwiftUI
 
 enum SettingsSection: Int, CaseIterable, Identifiable {
-    case general, sanitizer, builtinRules, about
+    case general, privacy, sanitizer, builtinRules, about
 
     var id: Int { rawValue }
 
     var title: String {
         switch self {
         case .general: "通用"
+        case .privacy: "隐私"
         case .sanitizer: "链接消毒"
         case .builtinRules: "内置规则"
         case .about: "关于"
@@ -25,6 +26,7 @@ enum SettingsSection: Int, CaseIterable, Identifiable {
     var subtitle: String {
         switch self {
         case .general: "快捷键、粘贴行为与本地存储"
+        case .privacy: "密码保护、应用黑名单与暂停记录"
         case .sanitizer: "追踪参数清理、自定义域名规则与测试沙盒"
         case .builtinRules: "内置站点规则库与全局参数开关"
         case .about: "快捷键参考与离线隐私说明"
@@ -34,6 +36,7 @@ enum SettingsSection: Int, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .general: "slider.horizontal.3"
+        case .privacy: "lock.shield"
         case .sanitizer: "wand.and.stars"
         case .builtinRules: "list.bullet.rectangle"
         case .about: "info.circle"
@@ -138,6 +141,8 @@ struct SettingsView: View {
         switch section {
         case .general:
             GeneralSettingsView()
+        case .privacy:
+            PrivacySettingsView()
         case .sanitizer:
             SanitizerSettingsView()
         case .builtinRules:

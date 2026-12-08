@@ -58,6 +58,39 @@ final class Preferences {
         didSet { store.set(showMenuBarIcon, forKey: Key.showMenuBarIcon) }
     }
 
+    // MARK: - 隐私
+
+    /// 被屏蔽的来源应用 bundle id。来自这些 App 的复制不会被记录。
+    var blockedAppBundles: [String] {
+        didSet { store.set(blockedAppBundles, forKey: Key.blockedAppBundles) }
+    }
+
+    var blockedAppBundleSet: Set<String> { Set(blockedAppBundles) }
+
+    func blockApp(bundleID: String) {
+        guard !bundleID.isEmpty, !blockedAppBundles.contains(bundleID) else { return }
+        blockedAppBundles.append(bundleID)
+    }
+
+    func unblockApp(bundleID: String) {
+        blockedAppBundles.removeAll { $0 == bundleID }
+    }
+
+    /// 是否保留富文本原文（.rtf / .html），用于「保留格式粘贴」
+    var preserveRichText: Bool {
+        didSet { store.set(preserveRichText, forKey: Key.preserveRichText) }
+    }
+
+    /// 默认纯文本粘贴。开启后 ⏎ 只写纯文本，⇧⏎ 才保留格式。
+    var pastePlainTextByDefault: Bool {
+        didSet { store.set(pastePlainTextByDefault, forKey: Key.pastePlainTextByDefault) }
+    }
+
+    /// 图片离线 OCR：识别出的文字参与搜索
+    var ocrEnabled: Bool {
+        didSet { store.set(ocrEnabled, forKey: Key.ocrEnabled) }
+    }
+
     // MARK: - 链接消毒
 
     /// 总开关
@@ -139,6 +172,10 @@ final class Preferences {
         retentionDays = d.object(forKey: Key.retentionDays) as? Int ?? 0
         trackSourceApp = d.object(forKey: Key.trackSourceApp) as? Bool ?? true
         showMenuBarIcon = d.object(forKey: Key.showMenuBarIcon) as? Bool ?? true
+        blockedAppBundles = d.stringArray(forKey: Key.blockedAppBundles) ?? []
+        preserveRichText = d.object(forKey: Key.preserveRichText) as? Bool ?? true
+        pastePlainTextByDefault = d.object(forKey: Key.pastePlainTextByDefault) as? Bool ?? false
+        ocrEnabled = d.object(forKey: Key.ocrEnabled) as? Bool ?? true
         sanitizeLinks = d.object(forKey: Key.sanitizeLinks) as? Bool ?? true
         rewriteClipboard = d.object(forKey: Key.rewriteClipboard) as? Bool ?? true
         sanitizeBuiltinRules = d.object(forKey: Key.sanitizeBuiltin) as? Bool ?? true
@@ -157,6 +194,10 @@ final class Preferences {
         static let retentionDays = "retentionDays"
         static let trackSourceApp = "trackSourceApp"
         static let showMenuBarIcon = "showMenuBarIcon"
+        static let blockedAppBundles = "blockedAppBundles"
+        static let preserveRichText = "preserveRichText"
+        static let pastePlainTextByDefault = "pastePlainTextByDefault"
+        static let ocrEnabled = "ocrEnabled"
         static let sanitizeLinks = "sanitizeLinks"
         static let sanitizeBuiltin = "sanitizeBuiltin"
         static let rewriteClipboard = "rewriteClipboard"

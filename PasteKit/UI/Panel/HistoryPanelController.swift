@@ -86,8 +86,33 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
             onActivateOriginal: { [weak self] item in
                 self?.activate(item, copyOnly: false, original: true)
             },
+            onActivatePlainText: { [weak self] item in
+                self?.activate(item, copyOnly: false, original: false, plainText: true)
+            },
             onToggleInspector: { [weak self] in
                 self?.toggleInspector()
+            },
+            onActivateSnippet: { [weak self] snippet, copyOnly in
+                self?.activate(snippet: snippet, copyOnly: copyOnly)
+            },
+            onSaveSnippet: { [weak self] snippet in
+                self?.model.saveSnippet(snippet)
+            },
+            onCreateSnippet: { [weak self] in
+                self?.model.createSnippet()
+            },
+            onDeleteSnippet: { [weak self] snippet in
+                self?.model.deleteSnippet(snippet)
+            },
+            onExtractOCR: { [weak self] item in
+                self?.extractOCR(for: item)
+            },
+            onTogglePause: { [weak self] in
+                if CapturePolicy.shared.isPaused {
+                    self?.resumeCapture()
+                } else {
+                    self?.pauseCapture(minutes: 5)
+                }
             }
         )
 
@@ -276,16 +301,44 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// 面板里的某个文本框正在编辑（搜索框除外，搜索框里 ↑↓ 仍要能切换列表）
+    private var isEditingTextField: Bool {
+        guard let responder = panel.firstResponder as? NSTextView else { return false }
+        return responder !== searchReference.field?.currentEditor()
+    }
+
     private func handle(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+
+        // 正在文本框里打字时，除 ⌘ 快捷键外都交给文本框自己处理。
+        // 否则在标签框里按 ⏎ 会直接粘贴片段、在片段正文里按 ⌫ 会删掉整个片段。
+        if isEditingTextField, !flags.contains(.command) {
+            if event.keyCode == 53 { // ⎋ 先结束编辑，再按一次才收起面板
+                panel.makeFirstResponder(nil)
+                focusSearchField()
+                return true
+            }
+            return false
+        }
 
         switch event.keyCode {
         case 53: // esc
             hide()
             return true
         case 36, 76: // return / enter
+            if model.isSnippetsMode {
+                guard let snippet = model.selectedSnippet else { return true }
+                activate(snippet: snippet, copyOnly: flags.contains(.command))
+                return true
+            }
             guard let item = model.selectedItem else { return true }
-            activate(item, copyOnly: flags.contains(.command), original: flags.contains(.option))
+            // ⇧⏎ 纯文本粘贴；⌘⏎ 仅复制；⌥⏎ 原文
+            activate(
+                item,
+                copyOnly: flags.contains(.command),
+                original: flags.contains(.option),
+                plainText: flags.contains(.shift)
+            )
             return true
         case 125: // down
             model.moveSelection(by: 1)
@@ -294,7 +347,13 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
             model.moveSelection(by: -1)
             return true
         case 51, 117: // delete
-            guard model.query.isEmpty, let item = model.selectedItem else { return false }
+            guard model.query.isEmpty else { return false }
+            if model.isSnippetsMode {
+                guard let snippet = model.selectedSnippet else { return true }
+                model.deleteSnippet(snippet)
+                return true
+            }
+            guard let item = model.selectedItem else { return false }
             model.delete(item)
             return true
         case 123: // left：交给搜索框移动光标
@@ -316,9 +375,19 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
                 toggleInspector()
                 return true
             }
+            // ⌘N：新建片段并切到片段模式
+            if characters.lowercased() == "n", !flags.contains(.shift) {
+                model.filter = .snippets
+                model.createSnippet()
+                return true
+            }
             if let index = Int(characters), (1...9).contains(index) {
                 model.select(index: index - 1)
-                if let item = model.selectedItem {
+                if model.isSnippetsMode {
+                    if let snippet = model.selectedSnippet {
+                        activate(snippet: snippet, copyOnly: false)
+                    }
+                } else if let item = model.selectedItem {
                     activate(item, copyOnly: false, original: false)
                 }
                 return true
@@ -330,13 +399,43 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
 
     // MARK: - 执行
 
-    private func activate(_ item: ClipboardItem, copyOnly: Bool, original: Bool) {
-        guard PasteboardWriter.write(item, store: store, original: original) else { return }
+    private func activate(_ item: ClipboardItem, copyOnly: Bool, original: Bool, plainText: Bool = false) {
+        // 未显式指定时，按「默认纯文本」偏好决定是否保留格式
+        let preferPlain = plainText || Preferences.shared.pastePlainTextByDefault
+        let options = PasteboardWriter.Options(original: original, plainText: preferPlain)
+        guard PasteboardWriter.write(item, store: store, options: options) else { return }
         AppEnvironment.shared.monitor.suppressNextChange()
         store.touch(id: item.id)
         hide()
         if !copyOnly && Preferences.shared.pasteAutomatically {
             PasteboardWriter.deliverToFrontmostApp(delay: 0.08)
         }
+    }
+
+    private func activate(snippet: Snippet, copyOnly: Bool) {
+        guard PasteboardWriter.write(snippet: snippet) else { return }
+        AppEnvironment.shared.monitor.suppressNextChange()
+        model.touchSnippet(snippet)
+        hide()
+        if !copyOnly && Preferences.shared.pasteAutomatically {
+            PasteboardWriter.deliverToFrontmostApp(delay: 0.08)
+        }
+    }
+
+    /// 把图片里的文字识别出来并粘贴
+    private func extractOCR(for item: ClipboardItem) {
+        guard let url = store.blobStore.rawImageURL(for: item) else { return }
+        AppEnvironment.shared.recognizeAndPaste(itemID: item.id, url: url)
+        hide()
+    }
+
+    private func pauseCapture(minutes: Double) {
+        AppEnvironment.shared.pauseCapture(minutes: minutes)
+        model.reload()
+    }
+
+    private func resumeCapture() {
+        AppEnvironment.shared.resumeCapture()
+        model.reload()
     }
 }
