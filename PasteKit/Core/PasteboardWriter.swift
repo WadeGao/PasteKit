@@ -89,14 +89,44 @@ enum PasteboardWriter {
         return true
     }
 
-    /// 在后台把内容投递到当前前台应用
-    static func deliverToFrontmostApp(delay: TimeInterval = 0.06) {
+    /// 把内容投递到刚才那个应用。
+    ///
+    /// 两件事必须做对，否则表现就是「按了 ⏎ 但什么都没粘上」：
+    /// 1. **等面板真的收起来**再发 ⌘V。面板收起的动画是 0.09s，
+    ///    太早发键会被 PasteKit 自己吃掉（它还是最前面的应用）。
+    /// 2. **显式把原应用切回前台**。菜单栏应用激活后系统不一定把焦点还回去，
+    ///    这里按 bundle id 找回来并激活，再等它拿到键盘焦点。
+    static func deliverToFrontmostApp(bundleID: String?, delay: TimeInterval = 0.16) {
+        // 没有辅助功能权限时 CGEvent 发不出去，会静默失败
+        guard AccessibilityService.isTrusted else {
+            DebugLog.write("paste: 未获得辅助功能权限，只复制不粘贴")
+            return
+        }
+        DebugLog.write("paste: 计划投递到 \(bundleID ?? "<前台应用>")，延迟 \(delay)s")
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-            simulateCommandV()
+            let target = bundleID.flatMap {
+                NSRunningApplication.runningApplications(withBundleIdentifier: $0).first
+            }
+            guard let target else {
+                DebugLog.write("paste: 找不到目标应用，直接发送 ⌘V")
+                simulateCommandV(to: nil)
+                return
+            }
+            if !target.isActive {
+                target.activate(options: [.activateIgnoringOtherApps])
+                DebugLog.write("paste: 激活 \(bundleID ?? "?") -> active=\(target.isActive)")
+            }
+            // 直接投递到目标进程：不依赖「谁在前台」，也绕开激活动画的时序
+            DebugLog.write("paste: 发送 ⌘V 到 pid \(target.processIdentifier)")
+            simulateCommandV(to: target.processIdentifier)
         }
     }
 
-    private static func simulateCommandV() {
+    /// 合成一次 ⌘V。
+    ///
+    /// 有目标进程时用 `postToPid`：事件直接交给那个应用，
+    /// 不依赖「谁在前台」，也不会被激活动画的时序影响——这是粘贴失败的常见原因。
+    private static func simulateCommandV(to pid: pid_t?) {
         guard let source = CGEventSource(stateID: .combinedSessionState) else { return }
         source.localEventsSuppressionInterval = 0
         let keyCode: CGKeyCode = 0x09 // V
@@ -104,7 +134,13 @@ enum PasteboardWriter {
               let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) else { return }
         down.flags = .maskCommand
         up.flags = .maskCommand
-        down.post(tap: .cghidEventTap)
-        up.post(tap: .cghidEventTap)
+
+        if let pid {
+            down.postToPid(pid)
+            up.postToPid(pid)
+        } else {
+            down.post(tap: .cghidEventTap)
+            up.post(tap: .cghidEventTap)
+        }
     }
 }

@@ -55,6 +55,9 @@ struct HistoryPanelView: View {
             tagBar
             Divider()
             mainBody
+            if model.showsPastePermissionNotice {
+                permissionNotice
+            }
             Divider()
             footer
         }
@@ -620,8 +623,44 @@ struct HistoryPanelView: View {
         }
     }
 
-    // MARK: - 底部状态与快捷键提示
+    // MARK: - 缺少辅助功能权限时的说明
 
+    private var permissionNotice: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "hand.raised.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(.orange)
+
+            Text("已复制。授予辅助功能权限后，才能直接粘贴到当前应用。")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+
+            Spacer(minLength: 6)
+
+            Button("去授权") {
+                AccessibilityService.openSettingsPane()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button {
+                model.showsPastePermissionNotice = false
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .help("知道了")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(Color.orange.opacity(0.09))
+        .overlay(alignment: .top) { Divider() }
+    }
+
+    // MARK: - 底部状态与快捷键提示
     private var footer: some View {
         HStack(spacing: 10) {
             if policy.isPaused {
@@ -670,6 +709,25 @@ struct HistoryPanelView: View {
                         .foregroundStyle(.secondary)
                 }
                 .transition(.opacity)
+            }
+
+            if !model.canAutoPaste, prefs.pasteAutomatically, !model.isSnippetsMode,
+               showsInspector, !model.showsPastePermissionNotice {
+                // 没有辅助功能权限时 ⏎ 只能复制，这里说明原因并直接送到设置页
+                Button {
+                    AccessibilityService.openSettingsPane()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "hand.raised.fill")
+                            .font(.system(size: 9.5))
+                        Text("⏎ 仅复制")
+                            .font(.system(size: 10.5))
+                    }
+                    .foregroundStyle(.orange)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("未授予辅助功能权限，⏎ 只会复制到剪贴板。点此前往设置授权。")
             }
 
             Spacer(minLength: 8)
@@ -733,6 +791,7 @@ private struct HistoryRowView: View {
     var body: some View {
         rowContent
             .contentShape(RoundedRectangle(cornerRadius: Metric.rowCorner, style: .continuous))
+            // 单击只选中（右侧看预览），双击才粘贴；⏎ 与双击等效。
             .onTapGesture(count: 1) {
                 onSelect()
             }
@@ -742,6 +801,7 @@ private struct HistoryRowView: View {
                 }
             )
             .onHover { hovering = $0 }
+            .help("\(item.metaText)\n双击粘贴 · ⏎ 粘贴")
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { onActivate() }
@@ -785,7 +845,9 @@ private struct HistoryRowView: View {
                 }
 
                 HStack(spacing: 4) {
-                    Text(item.metaText)
+                    sourceLabel
+
+                    Text(RelativeTime.string(from: item.updatedAt))
                         .font(.system(size: 11))
                         .foregroundStyle(isSelected ? Color.white.opacity(0.84) : Color.secondary)
                         .lineLimit(1)
@@ -846,6 +908,25 @@ private struct HistoryRowView: View {
     private var detailText: String? {
         if store.isTruncated(item) { return "长文本" }
         return item.detailText
+    }
+
+    /// 来源应用：有图标就只画图标，名字放进 tooltip。
+    /// 应用名往往很长（「Visual Studio Code」），排在一行里会把时间挤没。
+    @ViewBuilder
+    private var sourceLabel: some View {
+        if let icon = AppIconCache.icon(for: item.sourceBundle) {
+            Image(nsImage: icon)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 14, height: 14)
+                .opacity(isSelected ? 0.95 : 0.9)
+                .help(item.sourceApp ?? "")
+        } else if let source = item.sourceApp, !source.isEmpty {
+            Text(source)
+                .font(.system(size: 11))
+                .foregroundStyle(isSelected ? Color.white.opacity(0.84) : Color.secondary)
+                .lineLimit(1)
+        }
     }
 
     @ViewBuilder

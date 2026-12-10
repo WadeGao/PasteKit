@@ -55,6 +55,8 @@ enum SnapshotMode {
         let store = makeSampleStore()
         let model = HistoryModel(store: store)
         model.prepareForDisplay()
+        // 截图不该反映本机有没有授予辅助功能权限
+        model.canAutoPaste = true
 
         // 默认选中一条「已消毒」的链接，展示 URL 消毒详情
         if let sanitizedLink = model.items.first(where: { $0.kind == .link && $0.isSanitized }) {
@@ -120,6 +122,7 @@ enum SnapshotMode {
             onOpenSettings: {}
         )
         model.prepareForDisplay()
+        model.canAutoPaste = true
         render(narrowPanel, size: narrowLayout.panelSize, name: "panel-compact", in: outputDirectory)
         render(narrowPanel, size: narrowLayout.panelSize, name: "panel-compact-dark", in: outputDirectory, appearance: .darkAqua)
 
@@ -195,17 +198,17 @@ enum SnapshotMode {
         let store = try! HistoryStore(directory: directory)
 
         let now = Date()
-        let samples: [(ClipboardKind, String, String?, String, Bool)] = [
-            (.link, "https://www.bilibili.com/video/BV1GJ411x7h7?p=1", "https://www.bilibili.com/video/BV1GJ411x7h7?p=1&spm_id_from=333.999&vd_source=abc", "Safari", true),
-            (.text, "明天上午十点，老地方见。", nil, "微信", false),
-            (.text, "SELECT id, body, created_at FROM items WHERE pinned = 0 ORDER BY updated_at DESC LIMIT 200;", nil, "Xcode", false),
-            (.link, "https://github.com/exelban/stats/releases", nil, "Chrome", false),
-            (.text, "The design is not just what it looks like. The design is how it works.", nil, "Notes", false),
-            (.text, "npm install --save-dev typescript @types/node", nil, "Terminal", false),
-            (.file, "file:///Users/wade/Desktop/XCode/PasteKit/README.md", nil, "Finder", false),
-            (.text, "会议纪要：\n1. 面板默认出现在屏幕上方三分之一处\n2. 快捷键支持自定义\n3. 消毒规则支持按域名维护", nil, "备忘录", false),
-            (.text, "0x5F3759DF", nil, "Xcode", false),
-            (.link, "https://sspai.com/post/79042", "https://sspai.com/post/79042?utm_source=wechat&utm_medium=social&utm_campaign=share", "Safari", true),
+        let samples: [(ClipboardKind, String, String?, String, String?, Bool)] = [
+            (.link, "https://www.bilibili.com/video/BV1GJ411x7h7?p=1", "https://www.bilibili.com/video/BV1GJ411x7h7?p=1&spm_id_from=333.999&vd_source=abc", "Safari", "com.apple.Safari", true),
+            (.text, "明天上午十点，老地方见。", nil, "微信", "com.tencent.xinWeChat", false),
+            (.text, "SELECT id, body, created_at FROM items WHERE pinned = 0 ORDER BY updated_at DESC LIMIT 200;", nil, "Xcode", "com.apple.dt.Xcode", false),
+            (.link, "https://github.com/exelban/stats/releases", nil, "Chrome", "com.google.Chrome", false),
+            (.text, "The design is not just what it looks like. The design is how it works.", nil, "Notes", "com.apple.Notes", false),
+            (.text, "npm install --save-dev typescript @types/node", nil, "Terminal", "com.apple.Terminal", false),
+            (.file, "file:///Users/wade/Desktop/XCode/PasteKit/README.md", nil, "Finder", "com.apple.finder", false),
+            (.text, "会议纪要：\n1. 面板默认出现在屏幕上方三分之一处\n2. 快捷键支持自定义\n3. 消毒规则支持按域名维护", nil, "备忘录", "com.apple.Notes", false),
+            (.text, "0x5F3759DF", nil, "Xcode", "com.apple.dt.Xcode", false),
+            (.link, "https://sspai.com/post/79042", "https://sspai.com/post/79042?utm_source=wechat&utm_medium=social&utm_campaign=share", "Safari", "com.apple.Safari", true),
         ]
 
         for (offset, sample) in samples.enumerated() {
@@ -215,8 +218,8 @@ enum SnapshotMode {
                 rawBody: sample.2,
                 imagePNG: nil,
                 sourceApp: sample.3,
-                sourceBundle: nil,
-                isSanitized: sample.4,
+                sourceBundle: sample.4,
+                isSanitized: sample.5,
                 fingerprint: Fingerprint.make(kind: sample.0, body: sample.1, imageData: nil)
             )
             payload.body = sample.1

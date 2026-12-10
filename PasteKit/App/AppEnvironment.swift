@@ -79,6 +79,8 @@ final class AppEnvironment {
 
         trackFrontmostApplications()
 
+        DebugLog.write("accessibility trusted=\(AccessibilityService.isTrusted)")
+
         let registered = registerHotkey(Preferences.shared.hotKey)
         DebugLog.write("hotkey \(Preferences.shared.hotKey.displayString) registered=\(registered)")
 
@@ -167,7 +169,11 @@ final class AppEnvironment {
                 PasteboardWriter.write(text: text)
                 self.monitor.suppressNextChange()
                 if Preferences.shared.pasteAutomatically {
-                    PasteboardWriter.deliverToFrontmostApp(delay: 0.08)
+                    // 面板早就收起了，这里直接把文字投递回原来的应用
+                    PasteboardWriter.deliverToFrontmostApp(
+                        bundleID: self.lastActiveAppBundleID,
+                        delay: 0.08
+                    )
                 }
             }
         }

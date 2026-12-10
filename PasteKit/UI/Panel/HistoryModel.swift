@@ -67,6 +67,12 @@ final class HistoryModel {
     /// 正在后台做 OCR 的条目数，用于面板底部提示
     var ocrInProgress: Int = 0
 
+    /// 是否已获得辅助功能权限（决定 ⏎ 是真粘贴还是只复制到剪贴板）
+    var canAutoPaste: Bool = true
+
+    /// 刚刚因为缺少权限而没能自动粘贴，面板顶部要说明一句
+    var showsPastePermissionNotice: Bool = false
+
     /// 数据源
     weak var store: HistoryStore?
 
@@ -181,6 +187,9 @@ final class HistoryModel {
         reload()
         selectedID = filtered.first?.id
         selectedSnippetID = nil
+        // 权限可能是在设置里刚授予的，每次打开面板都重新问一次
+        canAutoPaste = AccessibilityService.isTrusted
+        showsPastePermissionNotice = false
     }
 
     /// 只刷新片段列表（编辑后调用，避免整表重载）

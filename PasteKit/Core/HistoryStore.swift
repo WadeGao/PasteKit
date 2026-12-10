@@ -7,6 +7,8 @@
 
 import Foundation
 import CryptoKit
+import CoreGraphics
+import ImageIO
 
 final class HistoryStore {
 
@@ -128,8 +130,15 @@ final class HistoryStore {
 
         let now = Date()
         if let existing = item(matchingFingerprint: payload.fingerprint) {
-            try? touch(id: existing.id, date: now)
-            return existing
+            // 重复复制同一份内容：不新增行，把旧条目顶到最前面，
+            // 同时刷新来源应用与时间，否则列表里会显示成「原来那次复制」。
+            try? bumpDuplicate(
+                id: existing.id,
+                date: now,
+                sourceApp: payload.sourceApp,
+                sourceBundle: payload.sourceBundle
+            )
+            return item(id: existing.id) ?? existing
         }
 
         do {
@@ -197,6 +206,21 @@ final class HistoryStore {
         stmt.reset()
         stmt.bind(1, date.timeIntervalSince1970)
         stmt.bind(2, id)
+        try stmt.step()
+    }
+
+    /// 重复复制：顶到最前面并刷新来源应用（内容相同就不新增行）
+    private func bumpDuplicate(id: Int64, date: Date, sourceApp: String?, sourceBundle: String?) throws {
+        let stmt = try database.prepare("""
+        UPDATE items SET updated_at = ?, use_count = use_count + 1,
+            source_app = coalesce(?, source_app),
+            source_bundle = coalesce(?, source_bundle)
+        WHERE id = ?;
+        """)
+        stmt.bind(1, date.timeIntervalSince1970)
+        if let sourceApp { stmt.bind(2, sourceApp) } else { stmt.bindNull(2) }
+        if let sourceBundle { stmt.bind(3, sourceBundle) } else { stmt.bindNull(3) }
+        stmt.bind(4, id)
         try stmt.step()
     }
 
@@ -467,14 +491,48 @@ final class HistoryStore {
 // MARK: - 指纹
 
 enum Fingerprint {
+
     static func make(kind: ClipboardKind, body: String, imageData: Data?) -> String {
         var hasher = SHA256()
         hasher.update(data: Data([UInt8(kind.rawValue)]))
         if let imageData {
-            hasher.update(data: imageData)
+            // 图片按像素算指纹。同一张图经不同 App 复制时容器字节常常不一样
+            // （PNG 重新编码、TIFF 带不同的元数据），按字节比就会变成两条记录。
+            hasher.update(data: normalizedPixels(from: imageData) ?? imageData)
         } else {
             hasher.update(data: Data(body.utf8))
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// 缩到固定小图后取出 RGBA 字节：尺寸归一、抗锯齿也一致，
+    /// 于是「同一张图」无论用什么格式复制过来都会得到同一串字节。
+    private static func normalizedPixels(from data: Data, side: Int = 64) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: side,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress,
+                width: side,
+                height: side,
+                bitsPerComponent: 8,
+                bytesPerRow: side * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.interpolationQuality = .high
+            context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        return drawn ? Data(pixels) : nil
     }
 }

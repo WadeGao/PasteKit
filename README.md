@@ -33,6 +33,8 @@ It is a native menu bar app written in Swift — no Electron, no WebView, no thi
 - **Block apps and go incognito**: blacklist apps whose copies should never be stored, or pause recording for 5–60 minutes from the menu bar. While paused the icon dims.
 - **Paste plain text when you need it**: `⇧⏎` strips fonts and background colours; a setting makes it the default for `⏎`.
 - **Snippets that stay put**: save an email, an invoice header, a SQL query or a prompt template with an optional group and as many `#tags` as you like — filter by tag from the bar above the list, and tag input autocompletes from the tags you already use. Right-click a tag to rename it; renaming onto an existing tag merges the two. Snippets survive history pruning.
+- **No duplicate pile-up**: copying the same thing again just bumps the existing entry to the top and refreshes its source and time — no second row.
+- **See where it came from at a glance**: the source app is a 16pt icon, with the full name on hover, leaving the room to the timestamp and size.
 - **Search inside screenshots**: every copied image is run through on-device Vision OCR in the background, so typing a word from a screenshot finds that image. You can also extract its text and paste it in one click.
 - **Two-pane inspector**: the list on the left is for scanning and arrow keys, the right side shows the full text with search hits highlighted, an image with its OCR text, file paths, or a link's before-and-after. `⌘⇧I` collapses it to a 400 pt list when you only want to grab something.
 - **Link sanitizing that shows its work**: removed parameters are listed one by one, the original URL stays selectable, and `⌥⏎` pastes the untouched version when you actually need it.
@@ -63,6 +65,7 @@ It is a native menu bar app written in Swift — no Electron, no WebView, no thi
 | Open the panel | `⇧⌘V` (customizable) |
 | Expand / collapse the preview | `⌘⇧I` |
 | Move through history | `↑` `↓` |
+| Double-click an entry | Paste it (a single click just selects it, for preview) |
 | Paste into the frontmost app | `⏎` |
 | Paste as plain text | `⇧⏎` |
 | Copy only | `⌘⏎` |

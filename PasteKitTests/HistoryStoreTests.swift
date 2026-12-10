@@ -7,6 +7,7 @@
 
 import Foundation
 import AppKit
+import CoreGraphics
 import Carbon.HIToolbox
 import Testing
 @testable import PasteKit
@@ -17,14 +18,19 @@ private func makeStore() throws -> HistoryStore {
     return try HistoryStore(directory: directory)
 }
 
-private func textPayload(_ text: String, kind: ClipboardKind = .text) -> CapturedPayload {
+private func textPayload(
+    _ text: String,
+    kind: ClipboardKind = .text,
+    sourceApp: String = "Test",
+    sourceBundle: String = "com.test"
+) -> CapturedPayload {
     CapturedPayload(
         kind: kind,
         body: text,
         rawBody: nil,
         imagePNG: nil,
-        sourceApp: "Test",
-        sourceBundle: "com.test",
+        sourceApp: sourceApp,
+        sourceBundle: sourceBundle,
         isSanitized: false,
         fingerprint: Fingerprint.make(kind: kind, body: text, imageData: nil)
     )
@@ -57,6 +63,93 @@ struct HistoryStoreTests {
         #expect(store.count() == 2)
         #expect(again.id == first.id)
         #expect(store.recent().first?.id == first.id)
+    }
+
+    @Test("重复复制会刷新来源应用与时间，列表里看起来就是刚复制的那条")
+    func duplicateRefreshesSourceAndTime() throws {
+        let store = try makeStore()
+        let first = try #require(store.insert(textPayload("同一段内容", sourceApp: "Safari", sourceBundle: "com.apple.Safari")))
+        _ = store.insert(textPayload("插在中间的一条"))
+
+        // 隔一会儿再从另一个应用复制同样的内容
+        Thread.sleep(forTimeInterval: 0.02)
+        let again = try #require(store.insert(textPayload("同一段内容", sourceApp: "Xcode", sourceBundle: "com.apple.dt.Xcode")))
+
+        #expect(store.count() == 2)
+        #expect(again.id == first.id)
+        #expect(again.sourceApp == "Xcode")
+        #expect(again.sourceBundle == "com.apple.dt.Xcode")
+        #expect(again.updatedAt > first.updatedAt)
+        #expect(store.recent().first?.id == first.id)
+    }
+
+    @Test("重复复制不会把置顶状态改掉")
+    func duplicateKeepsPin() throws {
+        let store = try makeStore()
+        let first = try #require(store.insert(textPayload("钉住的内容")))
+        store.setPinned(first.id, pinned: true)
+        _ = store.insert(textPayload("别的"))
+
+        _ = store.insert(textPayload("钉住的内容", sourceApp: "Xcode"))
+
+        #expect(store.item(id: first.id)?.isPinned == true)
+    }
+
+    @Test("同一张图换个容器格式复制，仍算同一张图")
+    func imageFingerprintIgnoresContainer() throws {
+        // 画一张 80×80 的图，分别编码成 PNG 与 TIFF
+        let side = 80
+        let context = try #require(CGContext(
+            data: nil,
+            width: side,
+            height: side,
+            bitsPerComponent: 8,
+            bytesPerRow: side * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(CGColor(gray: 0.2, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        context.setFillColor(CGColor(red: 1, green: 0.5, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 10, y: 10, width: 40, height: 40))
+        let image = try #require(context.makeImage())
+
+        let rep = NSBitmapImageRep(cgImage: image)
+        let png = try #require(rep.representation(using: .png, properties: [:]))
+        let tiff = try #require(rep.representation(using: .tiff, properties: [:]))
+        #expect(png != tiff)
+
+        let a = Fingerprint.make(kind: .image, body: "", imageData: png)
+        let b = Fingerprint.make(kind: .image, body: "", imageData: tiff)
+        #expect(a == b)
+    }
+
+    @Test("不同的图片指纹不同")
+    func imageFingerprintDiffers() throws {
+        func image(filled: Bool) throws -> Data {
+            let side = 60
+            let context = try #require(CGContext(
+                data: nil,
+                width: side,
+                height: side,
+                bitsPerComponent: 8,
+                bytesPerRow: side * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            context.setFillColor(CGColor(gray: 0.9, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+            if filled {
+                context.setFillColor(CGColor(gray: 0, alpha: 1))
+                context.fill(CGRect(x: 5, y: 5, width: 30, height: 30))
+            }
+            let cg = try #require(context.makeImage())
+            return try #require(NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]))
+        }
+
+        let a = Fingerprint.make(kind: .image, body: "", imageData: try image(filled: true))
+        let b = Fingerprint.make(kind: .image, body: "", imageData: try image(filled: false))
+        #expect(a != b)
     }
 
     @Test("搜索按内容过滤，忽略大小写")

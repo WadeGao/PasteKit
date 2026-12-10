@@ -406,20 +406,40 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
         guard PasteboardWriter.write(item, store: store, options: options) else { return }
         AppEnvironment.shared.monitor.suppressNextChange()
         store.touch(id: item.id)
-        hide()
-        if !copyOnly && Preferences.shared.pasteAutomatically {
-            PasteboardWriter.deliverToFrontmostApp(delay: 0.08)
+
+        // 没法自动粘贴时不要把面板收起来：否则用户只看到「什么都没发生」。
+        // 内容已经在剪贴板里，就地说明一句并给一个直达设置的入口。
+        if !copyOnly, Preferences.shared.pasteAutomatically, !AccessibilityService.isTrusted {
+            model.canAutoPaste = false
+            model.showsPastePermissionNotice = true
+            AccessibilityService.requestAccess()
+            return
         }
+
+        hide()
+        deliverToFrontmostApp(copyOnly: copyOnly)
     }
 
     private func activate(snippet: Snippet, copyOnly: Bool) {
         guard PasteboardWriter.write(snippet: snippet) else { return }
         AppEnvironment.shared.monitor.suppressNextChange()
         model.touchSnippet(snippet)
-        hide()
-        if !copyOnly && Preferences.shared.pasteAutomatically {
-            PasteboardWriter.deliverToFrontmostApp(delay: 0.08)
+
+        if !copyOnly, Preferences.shared.pasteAutomatically, !AccessibilityService.isTrusted {
+            model.canAutoPaste = false
+            model.showsPastePermissionNotice = true
+            AccessibilityService.requestAccess()
+            return
         }
+
+        hide()
+        deliverToFrontmostApp(copyOnly: copyOnly)
+    }
+
+    /// 面板收起之后，把内容送进刚才那个应用。
+    private func deliverToFrontmostApp(copyOnly: Bool) {
+        guard !copyOnly, Preferences.shared.pasteAutomatically else { return }
+        PasteboardWriter.deliverToFrontmostApp(bundleID: AppEnvironment.shared.lastActiveAppBundleID)
     }
 
     /// 把图片里的文字识别出来并粘贴
