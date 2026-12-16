@@ -85,6 +85,22 @@ final class SQLiteDatabase {
         return sqlite3_changes(handle)
     }
 
+    /// 把 WAL 里的内容合并回主库并截断它。
+    /// 不主动截断的话 `-wal` 会随着删除操作只增不减，磁盘占用看着像「清空了还占地方」。
+    /// 有别的连接正在用这个库时 SQLite 会拒绝截断，这里记一笔，不当作错误。
+    func checkpoint() {
+        lock.lock(); defer { lock.unlock() }
+        guard let handle else { return }
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, "PRAGMA wal_checkpoint(TRUNCATE);", -1, &stmt, nil) == SQLITE_OK,
+              let stmt else { return }
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_ROW else { return }
+        if sqlite3_column_int(stmt, 0) != 0 {
+            DebugLog.write("checkpoint: 数据库正被其它连接占用，跳过截断")
+        }
+    }
+
     func transaction(_ body: () throws -> Void) throws {
         lock.lock(); defer { lock.unlock() }
         try execute("BEGIN IMMEDIATE;")

@@ -36,6 +36,41 @@ private func textPayload(
     )
 }
 
+/// 画一张小图并编码成 PNG。每张图色调不同，指纹才不同。
+private func pngData(tint: CGFloat) throws -> Data {
+    let side = 40
+    let context = try #require(CGContext(
+        data: nil,
+        width: side,
+        height: side,
+        bitsPerComponent: 8,
+        bytesPerRow: side * 4,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ))
+    context.setFillColor(CGColor(gray: 0.95, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+    context.setFillColor(CGColor(red: tint, green: 0.4, blue: 1 - tint, alpha: 1))
+    context.fill(CGRect(x: 5, y: 5, width: 25, height: 25))
+    let image = try #require(context.makeImage())
+    let rep = NSBitmapImageRep(cgImage: image)
+    return try #require(rep.representation(using: .png, properties: [:]))
+}
+
+private func imagePayload(tint: CGFloat) throws -> CapturedPayload {
+    let data = try pngData(tint: tint)
+    return CapturedPayload(
+        kind: .image,
+        body: "",
+        rawBody: nil,
+        imagePNG: data,
+        sourceApp: "Test",
+        sourceBundle: "com.test",
+        isSanitized: false,
+        fingerprint: Fingerprint.make(kind: .image, body: "", imageData: data)
+    )
+}
+
 @Suite("历史存储")
 struct HistoryStoreTests {
 

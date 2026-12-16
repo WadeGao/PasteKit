@@ -160,6 +160,18 @@ final class BlobStore {
         }
     }
 
+    /// 按文件名删除。文件名带指纹，三个目录都试一遍即可。
+    /// 用于「条目刚被删掉，趁还没人再引用就先落盘清理」。
+    func removeBlobs(named names: Set<String>) {
+        guard !names.isEmpty else { return }
+        let fm = FileManager.default
+        for directory in [blobs, thumbs, rich] {
+            for name in names {
+                try? fm.removeItem(at: directory.appendingPathComponent(name))
+            }
+        }
+    }
+
     /// 删掉数据库里已经不存在的孤儿文件
     func collectGarbage(referenced: Set<String>) {
         let fm = FileManager.default

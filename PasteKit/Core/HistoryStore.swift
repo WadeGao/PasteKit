@@ -414,37 +414,66 @@ final class HistoryStore {
         lock.lock(); defer { lock.unlock() }
         do {
             if keepPinned {
+                // 先记下要删的条目引用了哪些文件，删完行再清理磁盘
+                let names = blobNames(matching: "pinned = 0")
                 try database.execute("DELETE FROM items WHERE pinned = 0;")
+                blobStore.removeBlobs(named: names)
             } else {
                 try database.execute("DELETE FROM items;")
                 blobStore.removeAllBlobs()
             }
             try database.execute("VACUUM;")
+            database.checkpoint()
         } catch {
             NSLog("PasteKit 清空失败: \(error)")
         }
     }
 
     /// 按条数与天数裁剪。置顶项永不裁剪。
+    /// 删完行立刻把对应的图片 / 缩略图 / 富文本文件一并删掉，
+    /// 否则这些文件要等到下次启动清理时才消失。
     func prune(limit: Int, retentionDays: Int) {
         lock.lock(); defer { lock.unlock() }
+        var removed = Set<String>()
         do {
             if limit > 0 {
-                try database.execute("""
-                DELETE FROM items WHERE pinned = 0 AND id NOT IN (
+                let overflow = """
+                pinned = 0 AND id NOT IN (
                     SELECT id FROM items WHERE pinned = 0 ORDER BY updated_at DESC LIMIT \(limit)
-                );
-                """)
+                )
+                """
+                removed.formUnion(blobNames(matching: overflow))
+                try database.execute("DELETE FROM items WHERE \(overflow);")
             }
             if retentionDays > 0 {
                 let cutoff = Date().addingTimeInterval(-Double(retentionDays) * 86_400).timeIntervalSince1970
-                let stmt = try database.prepare("DELETE FROM items WHERE pinned = 0 AND updated_at < ?;")
-                stmt.bind(1, cutoff)
+                let expired = "pinned = 0 AND updated_at < \(cutoff)"
+                removed.formUnion(blobNames(matching: expired))
+                let stmt = try database.prepare("DELETE FROM items WHERE \(expired);")
                 try stmt.step()
             }
         } catch {
             NSLog("PasteKit 裁剪失败: \(error)")
         }
+        blobStore.removeBlobs(named: removed)
+        // 删过大块内容后顺手截断 WAL，别让 -wal 文件一直占着地方
+        if !removed.isEmpty { database.checkpoint() }
+    }
+
+    /// 满足条件的条目引用了哪些磁盘文件
+    private func blobNames(matching whereClause: String) -> Set<String> {
+        var names = Set<String>()
+        do {
+            let stmt = try database.prepare("SELECT image_file, thumb_file, rich_file FROM items WHERE \(whereClause);")
+            while try stmt.step() {
+                if let file = stmt.text(0) { names.insert(file) }
+                if let thumb = stmt.text(1) { names.insert(thumb) }
+                if let rich = stmt.text(2) { names.insert(rich) }
+            }
+        } catch {
+            NSLog("PasteKit 查询待删文件失败: \(error)")
+        }
+        return names
     }
 
     /// 清理没有被数据库引用的图片文件
@@ -460,6 +489,12 @@ final class HistoryStore {
             }
         } catch { return }
         blobStore.collectGarbage(referenced: referenced)
+    }
+
+    /// 把 WAL 合并回主库并截断，让磁盘占用和实际数据量对得上
+    func compact() {
+        lock.lock(); defer { lock.unlock() }
+        database.checkpoint()
     }
 
     // MARK: - 解码

@@ -56,6 +56,7 @@ final class AppEnvironment {
 
         store.prune(limit: Preferences.shared.historyLimit, retentionDays: Preferences.shared.retentionDays)
         store.collectGarbage()
+        store.compact()
     }
 
     // MARK: - 启动

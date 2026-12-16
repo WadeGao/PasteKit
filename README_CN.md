@@ -113,6 +113,7 @@ open PasteKit.xcodeproj    # 或者：xcodebuild -scheme PasteKit -configuration
 | 存储 | 直接调用系统 `libsqlite3`，语句预编译复用 + WAL，单条写入在微秒级 |
 | 内存 | 列表只保留每条前 8KB 预览（600 条约 1–2MB），粘贴时再按 id 读回全文 |
 | 图片 | 原图存磁盘，列表只解码 420px 缩略图，`NSCache` 缓存，滚动不重复解码 |
+| 磁盘回收 | 删除、清空、按条数裁剪、按天数过期都会立刻删掉对应的原图 / 缩略图 / 富文本文件，并截断 WAL；启动时再扫一遍孤儿文件兜底 |
 | 界面 | 面板与视图树只创建一次、反复复用；不用 SwiftData、不用 WebView、无第三方依赖 |
 | 快捷键 | Carbon `RegisterEventHotKey`，系统级热键通道，不吃输入法、不需要辅助功能权限 |
 | 菜单栏图标 | 画进固定 18×18pt 画布，同时提供 1x / 2x 位图，外接屏上清晰且不会被裁切 |

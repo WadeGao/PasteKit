@@ -113,6 +113,7 @@ open PasteKit.xcodeproj    # or: xcodebuild -scheme PasteKit -configuration Rele
 | Storage | System `libsqlite3` with prepared, reused statements and WAL; writes take microseconds |
 | Memory | Only the first 8 KB of each entry is kept in memory (≈1–2 MB for 600 entries); the full text is read back on paste |
 | Images | Originals on disk, only 420 px thumbnails decoded for the list, cached in an `NSCache` |
+| Disk reclamation | Deleting, clearing, pruning by count or expiring by age immediately removes the matching original, thumbnail and rich-text files and truncates the WAL; a sweep at launch catches anything orphaned |
 | UI | The panel and its view tree are built once and reused; no SwiftData, no WebView, no dependencies |
 | Hotkey | Carbon `RegisterEventHotKey` — a system-level hotkey that ignores input methods and needs no Accessibility permission |
 | Menu bar icon | Drawn into a fixed 18×18 pt canvas at both 1x and 2x, so it renders crisply and is never clipped on external displays |
