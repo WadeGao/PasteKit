@@ -47,7 +47,6 @@ struct SanitizerSettingsView: View {
 
             Toggle(isOn: $prefs.sanitizeBuiltinRules) {
                 Text("使用内置规则")
-                Text("\(BuiltinRules.globalParams.count) 个参数 · \(BuiltinRules.sites.count) 个站点")
             }
             .disabled(!prefs.sanitizeLinks)
 
@@ -107,7 +106,7 @@ struct SanitizerSettingsView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("域名")
-                        .font(.system(size: 10.5))
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                     TextField("example.com", text: rule.domain)
                         .labelsHidden()
@@ -117,7 +116,7 @@ struct SanitizerSettingsView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("移除的参数（逗号分隔）")
-                        .font(.system(size: 10.5))
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                     TextField("utm_source, spm", text: listBinding(for: rule.params))
                         .labelsHidden()
@@ -138,7 +137,7 @@ struct SanitizerSettingsView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text("保留例外（可选）")
-                    .font(.system(size: 10.5))
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                 TextField("命中内置或全局规则时也强制保留的参数，如 id, page", text: listBinding(for: rule.keep))
                     .labelsHidden()
@@ -230,7 +229,7 @@ struct SanitizerSettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
 
-                        if let rule = result.matchedRule {
+                        if let rule = RuleNameDisplay.title(for: result.matchedRule) {
                             StatusPill(title: rule, tint: .secondary)
                         }
 
@@ -253,7 +252,7 @@ struct SanitizerSettingsView: View {
 
                     LabeledContent("原始") {
                         Text(result.original)
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.system(.subheadline, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -261,7 +260,7 @@ struct SanitizerSettingsView: View {
 
                     LabeledContent("结果") {
                         Text(result.sanitized)
-                            .font(.system(size: 11.5, design: .monospaced))
+                            .font(.system(.subheadline, design: .monospaced))
                             .foregroundStyle(result.changed ? Color.green : Color.primary)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)

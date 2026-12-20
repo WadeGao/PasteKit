@@ -161,17 +161,6 @@ final class HistoryModel {
         return filteredSnippets.first { $0.id == selectedSnippetID }
     }
 
-    var selectedIndex: Int? {
-        guard let selectedID else { return nil }
-        return filtered.firstIndex { $0.id == selectedID }
-    }
-
-    func count(for filter: HistoryFilter) -> Int {
-        if filter.isSnippets { return snippets.count }
-        guard let kind = filter.kind else { return items.count }
-        return items.lazy.filter { $0.kind == kind }.count
-    }
-
     // MARK: - 数据
 
     func reload() {

@@ -9,20 +9,26 @@ import SwiftUI
 import AppKit
 import ImageIO
 
-final class ThumbnailLoader {
+/// NSCache 与解码队列都是线程安全的，可以跨线程共享
+final class ThumbnailLoader: @unchecked Sendable {
 
     static let shared = ThumbnailLoader()
 
     private let cache = NSCache<NSString, NSImage>()
     private let queue = DispatchQueue(label: "io.wadegao.pastekit.thumbnails", qos: .userInitiated, attributes: .concurrent)
 
+    private static let cacheCountLimit = 180
+    private static let cacheTotalCostLimit = 48 * 1024 * 1024
+    private static let cacheBucketSize: CGFloat = 64
+
     private init() {
-        cache.countLimit = 180
-        cache.totalCostLimit = 48 * 1024 * 1024
+        cache.countLimit = Self.cacheCountLimit
+        cache.totalCostLimit = Self.cacheTotalCostLimit
     }
 
     private func cacheKey(for url: URL, maxPixel: CGFloat) -> NSString {
-        let bucket = max(64, Int((maxPixel / 64.0).rounded(.up) * 64.0))
+        let bucketSize = Self.cacheBucketSize
+        let bucket = max(Int(bucketSize), Int((maxPixel / bucketSize).rounded(.up) * bucketSize))
         return "\(url.absoluteString)#\(bucket)" as NSString
     }
 
@@ -66,14 +72,8 @@ final class ThumbnailLoader {
     }
 
     private static func decode(url: URL, maxPixel: CGFloat) -> NSImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(maxPixel, 32),
-            kCGImageSourceShouldCacheImmediately: true,
-        ]
-        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cgImage = ImageDownsampling.thumbnail(from: source, maxPixel: max(maxPixel, 32)) else { return nil }
         return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
     }
 }
@@ -149,9 +149,9 @@ struct ImageDetailPreview: View {
                 } else if targetURL == nil {
                     VStack(spacing: 6) {
                         Image(systemName: "photo.badge.exclamationmark")
-                            .font(.system(size: 22, weight: .light))
+                            .font(.title.weight(.light))
                         Text("原图文件已不可用")
-                            .font(.system(size: 11))
+                            .font(.subheadline)
                     }
                     .foregroundStyle(.secondary)
                 } else {
@@ -167,7 +167,7 @@ struct ImageDetailPreview: View {
 
             if let pixelSize {
                 Text("\(Int(pixelSize.width)) × \(Int(pixelSize.height)) 像素")
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(.subheadline, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .padding(.bottom, 4)
             }

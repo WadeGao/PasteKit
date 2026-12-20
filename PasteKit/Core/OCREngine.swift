@@ -82,12 +82,6 @@ enum OCREngine {
     }
 
     private static func downsampledImage(from source: CGImageSource) -> CGImage? {
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
-            kCGImageSourceShouldCacheImmediately: true,
-        ]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        ImageDownsampling.thumbnail(from: source, maxPixel: maxPixel)
     }
 }

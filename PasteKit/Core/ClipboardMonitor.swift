@@ -31,14 +31,14 @@ final class ClipboardMonitor {
     /// 剪贴板变化回调，始终在主线程
     var onCapture: ((CapturedPayload) -> Void)?
 
-    /// 被隐私策略拦下时回调，方便调试与界面提示
-    var onIgnored: ((CaptureIgnoreReason) -> Void)?
-
     /// 提供当前的隐私配置（黑名单、暂停状态）。由 AppEnvironment 注入，
     /// 让监控器不直接依赖 Preferences 单例。
     var privacyContext: () -> (blockedBundleIDs: Set<String>, isPaused: Bool) = { ([], false) }
 
     private let maxTextBytes = 512_000
+    /// 轮询间隔：350ms 足够及时，空闲时也只是一次属性读取
+    private static let pollInterval: TimeInterval = 0.35
+    private static let pollTolerance: TimeInterval = 0.12
 
     private var timer: Timer?
     private var lastChangeCount: Int
@@ -48,19 +48,19 @@ final class ClipboardMonitor {
         lastChangeCount = NSPasteboard.general.changeCount
     }
 
-    deinit {
+    isolated deinit {
         timer?.invalidate()
     }
 
     func start() {
         guard timer == nil else { return }
         lastChangeCount = NSPasteboard.general.changeCount
-        let timer = Timer(timeInterval: 0.35, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: Self.pollInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.poll()
             }
         }
-        timer.tolerance = 0.12
+        timer.tolerance = Self.pollTolerance
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -100,62 +100,79 @@ final class ClipboardMonitor {
             isPaused: context.isPaused
         ) {
             DebugLog.write("ignore capture: \(reason.label)")
-            onIgnored?(reason)
             return nil
         }
 
         let recordedSource = Preferences.shared.trackSourceApp ? source : nil
 
-        // 1. 文件
-        if types.contains(NSPasteboard.PasteboardType.fileURL.rawValue),
-           let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-           !urls.isEmpty {
-            let body = urls.map(\.absoluteString).joined(separator: "\n")
-            return CapturedPayload(
-                kind: .file,
-                body: body,
-                rawBody: nil,
-                imagePNG: nil,
-                sourceApp: recordedSource?.name,
-                sourceBundle: recordedSource?.bundle,
-                isSanitized: false,
-                fingerprint: Fingerprint.make(kind: .file, body: body, imageData: nil)
-            )
+        if let payload = captureFile(from: pasteboard, types: types, source: recordedSource) {
+            return payload
         }
-
-        // 2. 文本 / 链接
-        if let text = pasteboard.string(forType: .string),
-           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            guard text.utf8.count <= maxTextBytes else { return nil }
-            let rich = richText(from: pasteboard)
-            return makeTextPayload(text, source: recordedSource, rich: rich)
+        if let payload = captureText(from: pasteboard, source: recordedSource) {
+            return payload
         }
-
-        // 3. 图片
-        if let data = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff) {
-            return CapturedPayload(
-                kind: .image,
-                body: "",
-                rawBody: nil,
-                imagePNG: data,
-                sourceApp: recordedSource?.name,
-                sourceBundle: recordedSource?.bundle,
-                isSanitized: false,
-                fingerprint: Fingerprint.make(kind: .image, body: "", imageData: data)
-            )
-        }
-
-        return nil
+        return captureImage(from: pasteboard, source: recordedSource)
     }
+
+    private func captureFile(
+        from pasteboard: NSPasteboard,
+        types: [String],
+        source: (name: String, bundle: String?)?
+    ) -> CapturedPayload? {
+        guard types.contains(NSPasteboard.PasteboardType.fileURL.rawValue),
+              let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+              !urls.isEmpty else { return nil }
+        let body = urls.map(\.absoluteString).joined(separator: "\n")
+        return CapturedPayload(
+            kind: .file,
+            body: body,
+            rawBody: nil,
+            imagePNG: nil,
+            sourceApp: source?.name,
+            sourceBundle: source?.bundle,
+            isSanitized: false,
+            fingerprint: Fingerprint.make(kind: .file, body: body, imageData: nil)
+        )
+    }
+
+    private func captureText(
+        from pasteboard: NSPasteboard,
+        source: (name: String, bundle: String?)?
+    ) -> CapturedPayload? {
+        guard let text = pasteboard.string(forType: .string),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        guard text.utf8.count <= maxTextBytes else { return nil }
+        let rich = richText(from: pasteboard)
+        return makeTextPayload(text, source: source, rich: rich)
+    }
+
+    private func captureImage(
+        from pasteboard: NSPasteboard,
+        source: (name: String, bundle: String?)?
+    ) -> CapturedPayload? {
+        guard let data = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff) else { return nil }
+        return CapturedPayload(
+            kind: .image,
+            body: "",
+            rawBody: nil,
+            imagePNG: data,
+            sourceApp: source?.name,
+            sourceBundle: source?.bundle,
+            isSanitized: false,
+            fingerprint: Fingerprint.make(kind: .image, body: "", imageData: data)
+        )
+    }
+
+    /// 富文本原文上限 1MB，避免把大段 HTML 复制一份进磁盘
+    private static let maxRichTextBytes = 1_048_576
 
     /// 抓取富文本原文。RTF 优先（体积小、粘贴还原度高），其次 HTML。
     private func richText(from pasteboard: NSPasteboard) -> (data: Data, kind: RichTextKind)? {
         guard Preferences.shared.preserveRichText else { return nil }
-        // 上限 1MB，避免把大段 HTML 复制一份进磁盘
-        if let rtf = pasteboard.data(forType: .rtf), rtf.count <= 1_048_576 {
+        if let rtf = pasteboard.data(forType: .rtf), rtf.count <= Self.maxRichTextBytes {
             return (rtf, .rtf)
         }
-        if let html = pasteboard.data(forType: .html), html.count <= 1_048_576 {
+        if let html = pasteboard.data(forType: .html), html.count <= Self.maxRichTextBytes {
             return (html, .html)
         }
         return nil

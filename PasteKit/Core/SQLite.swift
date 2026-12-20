@@ -108,7 +108,12 @@ final class SQLiteDatabase {
             try body()
             try execute("COMMIT;")
         } catch {
-            try? execute("ROLLBACK;")
+            do {
+                try execute("ROLLBACK;")
+            } catch let rollbackError {
+                // 回滚失败时原始错误更重要，保留它继续抛
+                DebugLog.write("sqlite: 回滚失败: \(rollbackError)")
+            }
             throw error
         }
     }
@@ -153,7 +158,7 @@ final class SQLiteStatement {
         sqlite3_bind_null(stmt, index)
     }
 
-    /// 返回是否还有一行
+    /// 推进一行；还有数据返回 true，执行完毕返回 false。
     @discardableResult
     func step() throws -> Bool {
         let status = sqlite3_step(stmt)

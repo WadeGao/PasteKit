@@ -6,6 +6,7 @@
 //
 
 import AppKit
+@preconcurrency import ApplicationServices
 import ServiceManagement
 
 enum AppPaths {

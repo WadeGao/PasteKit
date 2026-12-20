@@ -100,8 +100,4 @@ extension Snippet {
         }
         return useCount > 0 ? "已使用 \(useCount) 次" : "尚未使用"
     }
-
-    var isEmpty: Bool {
-        trimmedTitle.isEmpty && body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
 }

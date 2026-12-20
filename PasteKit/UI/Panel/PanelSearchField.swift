@@ -19,12 +19,14 @@ struct PanelSearchField: NSViewRepresentable {
     let reference: SearchFieldReference
     var placeholder: String = "搜索历史记录、来源应用或域名…"
 
+    private static let fontSize: CGFloat = 13.5
+
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField()
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = NSFont.systemFont(ofSize: 13.5, weight: .regular)
+        field.font = NSFont.systemFont(ofSize: Self.fontSize, weight: .regular)
         field.textColor = .labelColor
         field.lineBreakMode = .byTruncatingTail
         field.usesSingleLineMode = true
@@ -35,7 +37,7 @@ struct PanelSearchField: NSViewRepresentable {
             string: placeholder,
             attributes: [
                 .foregroundColor: NSColor.placeholderTextColor,
-                .font: NSFont.systemFont(ofSize: 13.5, weight: .regular),
+                .font: NSFont.systemFont(ofSize: Self.fontSize, weight: .regular),
             ]
         )
         field.stringValue = text

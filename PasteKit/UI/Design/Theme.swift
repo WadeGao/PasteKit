@@ -43,6 +43,31 @@ extension NSColor {
     }
 }
 
+// MARK: - 规则名展示
+
+enum RuleNameDisplay {
+
+    /// `SanitizeResult.matchedRule` 是面向调试的内部标识（如 "Builtin:Global"），
+    /// 测试直接断言它的值，所以只在展示时转成用户读得懂的名字。
+    static func title(for matchedRule: String?) -> String? {
+        guard let matchedRule else { return nil }
+        // 长前缀优先，"Builtin:Global" 才不会被当成普通的 "Builtin:<站点>"
+        let match = prefixes
+            .filter { matchedRule.hasPrefix($0.prefix) }
+            .max { $0.prefix.count < $1.prefix.count }
+        guard let match else { return matchedRule }
+        let name = String(matchedRule.dropFirst(match.prefix.count))
+        return name.isEmpty ? match.title : match.title + name
+    }
+
+    private static let prefixes: [(prefix: String, title: String)] = [
+        (prefix: "Builtin:Global", title: "通用规则"),
+        (prefix: "Builtin:", title: ""),
+        (prefix: "Redirect:", title: "跳转链接 · "),
+        (prefix: "User:", title: "自定义规则 · "),
+    ]
+}
+
 // MARK: - 尺寸度量
 
 enum Metric {

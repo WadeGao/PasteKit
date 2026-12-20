@@ -42,12 +42,12 @@ struct TagEditor: View {
     private var inputRow: some View {
         HStack(spacing: 5) {
             Image(systemName: "number")
-                .font(.system(size: 10, weight: .semibold))
+                .font(.caption.weight(.semibold))
                 .foregroundStyle(.tertiary)
 
             TextField(placeholder, text: $input)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
+                .font(.callout)
                 .labelsHidden()
                 .focused($isFocused)
                 .onSubmit { submit() }
@@ -61,7 +61,7 @@ struct TagEditor: View {
                     commit()
                 } label: {
                     Image(systemName: "arrow.turn.down.left")
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.borderless)
@@ -121,12 +121,12 @@ struct TagEditor: View {
                 } label: {
                     HStack(spacing: 5) {
                         Text("#\(tag)")
-                            .font(.system(size: 11))
+                            .font(.subheadline)
                             .lineLimit(1)
                         Spacer(minLength: 0)
                         if isHighlighted {
                             Image(systemName: "return")
-                                .font(.system(size: 8, weight: .semibold))
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(.tertiary)
                         }
                     }
@@ -166,7 +166,7 @@ struct TagEditor: View {
     }
 
     /// 联想规则（纯函数，方便单测）：去重、排除已选、前缀匹配排在包含匹配前面
-    static func suggestions(
+    nonisolated static func suggestions(
         for query: String,
         pool: [String],
         selected: [String],
@@ -240,12 +240,12 @@ struct TagEditor: View {
     private func chip(_ tag: String) -> some View {
         HStack(spacing: 3) {
             Text("#\(tag)")
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.caption.weight(.medium))
             Button {
                 remove(tag)
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 7.5, weight: .bold))
+                    .font(.caption.weight(.bold))
             }
             .buttonStyle(.borderless)
             .help("移除标签")
@@ -285,7 +285,7 @@ struct TagEditor: View {
         tags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
     }
 
-    private static func clean(_ raw: String) -> String {
+    nonisolated private static func clean(_ raw: String) -> String {
         raw
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "#", with: "")

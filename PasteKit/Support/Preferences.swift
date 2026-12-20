@@ -81,7 +81,7 @@ final class Preferences {
         didSet { store.set(preserveRichText, forKey: Key.preserveRichText) }
     }
 
-    /// 默认纯文本粘贴。开启后 ⏎ 只写纯文本，⇧⏎ 才保留格式。
+    /// 默认纯文本粘贴。开启后 ⏎ 与 ⇧⏎ 都只写纯文本。
     var pastePlainTextByDefault: Bool {
         didSet { store.set(pastePlainTextByDefault, forKey: Key.pastePlainTextByDefault) }
     }

@@ -9,6 +9,7 @@ import AppKit
 
 enum AppMenu {
 
+    @MainActor
     static func install() {
         let mainMenu = NSMenu()
 

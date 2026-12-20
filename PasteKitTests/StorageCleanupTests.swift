@@ -137,7 +137,7 @@ struct StorageCleanupTests {
         let pinned = try #require(store.insert(try imagePayload(tint: 0.15)))
         store.setPinned(pinned.id, pinned: true)
         for index in 0..<3 {
-            _ = try store.insert(try imagePayload(tint: CGFloat(index + 1) / 5))
+            _ = store.insert(try imagePayload(tint: CGFloat(index + 1) / 5))
             Thread.sleep(forTimeInterval: 0.01)
         }
 
@@ -162,7 +162,7 @@ struct StorageCleanupTests {
     func clearTruncatesWAL() throws {
         let store = try makeStore()
         for index in 0..<20 {
-            _ = try store.insert(try imagePayload(tint: CGFloat(index) / 20))
+            _ = store.insert(try imagePayload(tint: CGFloat(index) / 20))
         }
         store.deleteAll(keepPinned: false)
 

@@ -38,8 +38,10 @@ final class CapturePolicy {
 
     /// 暂停一段时间。重复调用会顺延。
     func pause(minutes: Double) {
-        pause(seconds: minutes * 60)
+        pause(seconds: minutes * Self.secondsPerMinute)
     }
+
+    private static let secondsPerMinute: Double = 60
 
     func pause(seconds: TimeInterval) {
         let until = Date().addingTimeInterval(seconds)
@@ -56,15 +58,10 @@ final class CapturePolicy {
         onPauseChanged?()
     }
 
-    /// 供状态栏菜单展示
-    var pauseMenuTitle: String {
-        guard let remaining = remainingSeconds else { return "暂停记录" }
-        return "已暂停（\(Self.format(remaining))）"
-    }
-
     static func format(_ seconds: Int) -> String {
-        let minutes = seconds / 60
-        let secs = seconds % 60
+        let perMinute = Int(secondsPerMinute)
+        let minutes = seconds / perMinute
+        let secs = seconds % perMinute
         return String(format: "%d:%02d", minutes, secs)
     }
 

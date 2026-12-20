@@ -2,8 +2,6 @@
 //  SanitizerRules.swift
 //  PasteKit
 //
-//  Created by wade on 12/2/26.
-//
 
 import Foundation
 

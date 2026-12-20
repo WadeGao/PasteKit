@@ -114,7 +114,8 @@ enum BuiltinRules {
     }
 
     private static let lock = NSLock()
-    private static var cached: Snapshot?
+    /// 读写都在 `lock` 内，可以跨线程共享
+    nonisolated(unsafe) private static var cached: Snapshot?
 
     private static var current: Snapshot {
         lock.lock()
@@ -176,18 +177,27 @@ enum BuiltinRules {
     private static func loadDocument() -> (BuiltinRuleDocument, Source) {
         // 1. 用户自己放的文件优先（改规则不用重新编译）
         let userURL = userRuleFileURL
-        if FileManager.default.fileExists(atPath: userURL.path),
-           let data = try? Data(contentsOf: userURL),
-           let document = try? JSONDecoder().decode(BuiltinRuleDocument.self, from: data) {
-            return (document, .userFile(userURL))
+        if FileManager.default.fileExists(atPath: userURL.path) {
+            do {
+                let data = try Data(contentsOf: userURL)
+                let document = try JSONDecoder().decode(BuiltinRuleDocument.self, from: data)
+                return (document, .userFile(userURL))
+            } catch {
+                // 用户改坏了 JSON 就退回内置规则，但要让人知道为什么没生效
+                DebugLog.write("rules: 用户规则文件无效，回退到内置规则: \(error)")
+            }
         }
 
         // 2. App 包里的默认规则
         let bundle = Bundle(for: BundleToken.self)
-        if let url = bundle.url(forResource: "BuiltinRules", withExtension: "json"),
-           let data = try? Data(contentsOf: url),
-           let document = try? JSONDecoder().decode(BuiltinRuleDocument.self, from: data) {
-            return (document, .bundled)
+        if let url = bundle.url(forResource: "BuiltinRules", withExtension: "json") {
+            do {
+                let data = try Data(contentsOf: url)
+                let document = try JSONDecoder().decode(BuiltinRuleDocument.self, from: data)
+                return (document, .bundled)
+            } catch {
+                NSLog("PasteKit 读取内置规则失败: \(error)")
+            }
         }
 
         NSLog("PasteKit 没有找到内置规则文件，消毒功能将只保留用户规则")
@@ -221,7 +231,11 @@ enum BuiltinRules {
 
     /// 删掉用户目录里的规则文件，回到 App 内置版本
     static func removeUserRuleFile() {
-        try? FileManager.default.removeItem(at: userRuleFileURL)
+        do {
+            try FileManager.default.removeItem(at: userRuleFileURL)
+        } catch {
+            DebugLog.write("rules: 删除用户规则文件失败: \(error)")
+        }
         reload()
     }
 

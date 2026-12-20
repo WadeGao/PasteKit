@@ -32,7 +32,25 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
     private var isVisible = false
     private var shownAt: Date = .distantPast
 
-    /// 打开设置
+    /// 刚弹出的这段时间内忽略失活事件，避免系统激活抖动把面板收走
+    private static let showGuardInterval: TimeInterval = 0.25
+    private static let showAnimationDuration: TimeInterval = 0.13
+    private static let hideAnimationDuration: TimeInterval = 0.09
+    private static let reactivateDelay: TimeInterval = 0.12
+    private static let resizeAnimationDuration: TimeInterval = 0.2
+
+    private enum KeyCode {
+        static let escape: UInt16 = 53
+        static let returnKey: UInt16 = 36
+        static let keypadEnter: UInt16 = 76
+        static let delete: UInt16 = 51
+        static let forwardDelete: UInt16 = 117
+        static let downArrow: UInt16 = 125
+        static let upArrow: UInt16 = 126
+        static let leftArrow: UInt16 = 123
+        static let rightArrow: UInt16 = 124
+    }
+
     var onOpenSettings: (() -> Void)?
 
     init(store: HistoryStore, model: HistoryModel, layout: PanelLayoutStore) {
@@ -128,13 +146,13 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 // 刚弹出的 250ms 内忽略：这段时间的系统激活/失活抖动不该把面板收走
-                guard Date().timeIntervalSince(self.shownAt) > 0.25 else { return }
+                guard Date().timeIntervalSince(self.shownAt) > Self.showGuardInterval else { return }
                 self.markHidden()
             }
         }
     }
 
-    deinit {
+    isolated deinit {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
     }
@@ -164,7 +182,7 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
         shownAt = Date()
 
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.13
+            context.duration = Self.showAnimationDuration
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().alphaValue = 1
         }
@@ -174,7 +192,7 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
 
         // 从"App 未激活"状态第一次点菜单栏图标时，系统激活偶尔不生效。
         // 这里补一次自愈：面板还在，但 App 没激活，就再激活一次并把焦点放回搜索框。
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.reactivateDelay) { [weak self] in
             guard let self, self.isVisible, !NSApp.isActive else { return }
             DebugLog.write("re-activate after show")
             NSApp.activate()
@@ -189,7 +207,7 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
         isVisible = false
         model.isVisible = false
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.09
+            context.duration = Self.hideAnimationDuration
             context.timingFunction = CAMediaTimingFunction(name: .easeIn)
             panel.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
@@ -204,7 +222,7 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
     /// 右键菜单弹出时 App 仍是活跃的，不会误收。
     func windowDidResignKey(_ notification: Notification) {
         guard isVisible else { return }
-        guard Date().timeIntervalSince(shownAt) > 0.25 else { return }
+        guard Date().timeIntervalSince(shownAt) > Self.showGuardInterval else { return }
         guard !NSApp.isActive else { return }
         markHidden()
     }
@@ -274,7 +292,7 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
 
         if animated {
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.2
+                context.duration = Self.resizeAnimationDuration
                 context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                 panel.animator().setFrame(target, display: true)
             }
@@ -313,7 +331,7 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
         // 正在文本框里打字时，除 ⌘ 快捷键外都交给文本框自己处理。
         // 否则在标签框里按 ⏎ 会直接粘贴片段、在片段正文里按 ⌫ 会删掉整个片段。
         if isEditingTextField, !flags.contains(.command) {
-            if event.keyCode == 53 { // ⎋ 先结束编辑，再按一次才收起面板
+            if event.keyCode == KeyCode.escape { // ⎋ 先结束编辑，再按一次才收起面板
                 panel.makeFirstResponder(nil)
                 focusSearchField()
                 return true
@@ -321,11 +339,24 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
             return false
         }
 
+        if let handled = handleNavigationKey(event, flags: flags) {
+            return handled
+        }
+
+        if flags.contains(.command), let characters = event.charactersIgnoringModifiers {
+            return handleCommandKey(characters, flags: flags)
+        }
+
+        return false
+    }
+
+    /// 处理方向键 / 回车 / 删除 / Esc；返回 nil 表示不是这些键，交给后续判断。
+    private func handleNavigationKey(_ event: NSEvent, flags: NSEvent.ModifierFlags) -> Bool? {
         switch event.keyCode {
-        case 53: // esc
+        case KeyCode.escape:
             hide()
             return true
-        case 36, 76: // return / enter
+        case KeyCode.returnKey, KeyCode.keypadEnter:
             if model.isSnippetsMode {
                 guard let snippet = model.selectedSnippet else { return true }
                 activate(snippet: snippet, copyOnly: flags.contains(.command))
@@ -340,13 +371,13 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
                 plainText: flags.contains(.shift)
             )
             return true
-        case 125: // down
+        case KeyCode.downArrow:
             model.moveSelection(by: 1)
             return true
-        case 126: // up
+        case KeyCode.upArrow:
             model.moveSelection(by: -1)
             return true
-        case 51, 117: // delete
+        case KeyCode.delete, KeyCode.forwardDelete:
             guard model.query.isEmpty else { return false }
             if model.isSnippetsMode {
                 guard let snippet = model.selectedSnippet else { return true }
@@ -356,44 +387,40 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
             guard let item = model.selectedItem else { return false }
             model.delete(item)
             return true
-        case 123: // left：交给搜索框移动光标
-            return false
-        case 124: // right
+        case KeyCode.leftArrow, KeyCode.rightArrow:
             return false
         default:
-            break
+            return nil
         }
+    }
 
-        if flags.contains(.command), let characters = event.charactersIgnoringModifiers {
-            if characters == "," {
-                hide()
-                onOpenSettings?()
-                return true
-            }
-            // ⌘⇧I：在双栏检查器与窄版单栏之间切换
-            if characters.lowercased() == "i", flags.contains(.shift) {
-                toggleInspector()
-                return true
-            }
-            // ⌘N：新建片段并切到片段模式
-            if characters.lowercased() == "n", !flags.contains(.shift) {
-                model.filter = .snippets
-                model.createSnippet()
-                return true
-            }
-            if let index = Int(characters), (1...9).contains(index) {
-                model.select(index: index - 1)
-                if model.isSnippetsMode {
-                    if let snippet = model.selectedSnippet {
-                        activate(snippet: snippet, copyOnly: false)
-                    }
-                } else if let item = model.selectedItem {
-                    activate(item, copyOnly: false, original: false)
+    /// 处理 ⌘ 组合键：⌘, 设置、⌘⇧I 切换检查器、⌘N 新建片段、⌘1–9 快速粘贴。
+    private func handleCommandKey(_ characters: String, flags: NSEvent.ModifierFlags) -> Bool {
+        if characters == "," {
+            hide()
+            onOpenSettings?()
+            return true
+        }
+        if characters.lowercased() == "i", flags.contains(.shift) {
+            toggleInspector()
+            return true
+        }
+        if characters.lowercased() == "n", !flags.contains(.shift) {
+            model.filter = .snippets
+            model.createSnippet()
+            return true
+        }
+        if let index = Int(characters), (1...9).contains(index) {
+            model.select(index: index - 1)
+            if model.isSnippetsMode {
+                if let snippet = model.selectedSnippet {
+                    activate(snippet: snippet, copyOnly: false)
                 }
-                return true
+            } else if let item = model.selectedItem {
+                activate(item, copyOnly: false, original: false)
             }
+            return true
         }
-
         return false
     }
 

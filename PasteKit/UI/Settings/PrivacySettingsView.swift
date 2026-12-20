@@ -29,8 +29,10 @@ struct PrivacySettingsView: View {
 
     private var protectionSection: some View {
         Section {
+            // 这一项不可关闭，用次要文字而不是带底色的徽标，免得看着像个开关
             LabeledContent {
-                StatusPill(title: "始终开启", symbol: "checkmark.shield.fill", tint: .green)
+                Text("始终开启")
+                    .foregroundStyle(.secondary)
             } label: {
                 Text("忽略密码管理器内容")
             }
@@ -80,14 +82,14 @@ struct PrivacySettingsView: View {
                 ForEach(prefs.blockedAppBundles, id: \.self) { bundle in
                     HStack(spacing: 8) {
                         Image(systemName: "app.dashed")
-                            .font(.system(size: 12))
+                            .font(.callout)
                             .foregroundStyle(.secondary)
                             .frame(width: 16)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(Self.displayName(for: bundle))
-                                .font(.system(size: 12.5))
+                                .font(.callout)
                             Text(bundle)
-                                .font(.system(size: 10.5, design: .monospaced))
+                                .font(.system(.caption, design: .monospaced))
                                 .foregroundStyle(.tertiary)
                         }
                         Spacer()
@@ -95,7 +97,7 @@ struct PrivacySettingsView: View {
                             prefs.unblockApp(bundleID: bundle)
                         }
                         .buttonStyle(.borderless)
-                        .font(.system(size: 11))
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                     }
                 }

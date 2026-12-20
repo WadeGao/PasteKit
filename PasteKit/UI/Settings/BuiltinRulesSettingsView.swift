@@ -62,7 +62,7 @@ struct BuiltinRulesSettingsView: View {
                     systemImage: BuiltinRules.source.isUserFile ? "doc.text" : "shippingbox"
                 )
                 Text(BuiltinRules.sourceDescription)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(.subheadline, design: .monospaced))
                     .textSelection(.enabled)
             }
 
@@ -240,7 +240,7 @@ struct BuiltinRulesSettingsView: View {
     private func tokenGroup(label: String, values: [String], tint: Color) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Text(label)
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
                 .frame(width: 28, alignment: .leading)
                 .padding(.top, 3)

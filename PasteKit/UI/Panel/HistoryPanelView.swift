@@ -110,7 +110,7 @@ struct HistoryPanelView: View {
     private var header: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 13.5, weight: .medium))
+                .font(.body.weight(.medium))
                 .foregroundStyle(model.query.isEmpty ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.accentColor))
 
             PanelSearchField(text: $model.query, reference: searchReference)
@@ -119,7 +119,7 @@ struct HistoryPanelView: View {
             if !model.query.isEmpty {
                 if showsInspector {
                     Text("\(model.filtered.count) 条匹配")
-                        .font(.system(size: 11))
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
@@ -128,7 +128,7 @@ struct HistoryPanelView: View {
                     model.query = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
@@ -138,7 +138,7 @@ struct HistoryPanelView: View {
 
             Button(action: onToggleInspector) {
                 Image(systemName: "sidebar.right")
-                    .font(.system(size: 12.5, weight: .regular))
+                    .font(.callout)
                     .foregroundStyle(showsInspector ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                     .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
@@ -148,7 +148,7 @@ struct HistoryPanelView: View {
 
             Button(action: onOpenSettings) {
                 Image(systemName: "gearshape")
-                    .font(.system(size: 13))
+                    .font(.body)
                     .foregroundStyle(.secondary)
                     .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
@@ -183,14 +183,14 @@ struct HistoryPanelView: View {
                         onCreateSnippet()
                     } label: {
                         Label("新建", systemImage: "plus")
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.subheadline.weight(.medium))
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .help("新建片段 (⌘N)")
                 } else {
                     Text(filterSummaryText)
-                        .font(.system(size: 11))
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
@@ -251,18 +251,18 @@ struct HistoryPanelView: View {
     private var renameField: some View {
         HStack(spacing: 4) {
             Text("#")
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
 
             TextField("", text: $renameText)
                 .textFieldStyle(.plain)
-                .font(.system(size: 11))
+                .font(.subheadline)
                 .labelsHidden()
                 .frame(width: 84)
                 .focused($renameFocused)
                 .task {
                     // 等右键菜单收起来再抢焦点，否则焦点会被菜单带走
-                    try? await Task.sleep(nanoseconds: 60_000_000)
+                    try? await Task.sleep(for: .milliseconds(60))
                     guard renamingTag != nil else { return }
                     renameFocused = true
                 }
@@ -278,7 +278,7 @@ struct HistoryPanelView: View {
 
             if let hint = mergeHint {
                 Text(hint)
-                    .font(.system(size: 9.5))
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize()
             }
@@ -345,9 +345,9 @@ struct HistoryPanelView: View {
         Button(action: action) {
             HStack(spacing: 4) {
                 Text(label)
-                    .font(.system(size: 10.5, weight: isActive ? .semibold : .medium))
+                    .font(.caption.weight(isActive ? .semibold : .medium))
                 Text("\(count)")
-                    .font(.system(size: 9.5))
+                    .font(.caption)
                     .monospacedDigit()
                     .opacity(0.7)
             }
@@ -534,9 +534,9 @@ struct HistoryPanelView: View {
     private func sectionTitle(_ title: String) -> some View {
         HStack(spacing: 4) {
             Image(systemName: "folder")
-                .font(.system(size: 8.5, weight: .semibold))
+                .font(.caption.weight(.semibold))
             Text(title)
-                .font(.system(size: 10, weight: .semibold))
+                .font(.caption.weight(.semibold))
         }
         .foregroundStyle(.tertiary)
         .padding(.horizontal, 8)
@@ -576,17 +576,7 @@ struct HistoryPanelView: View {
             ContentUnavailableView {
                 Label("暂无剪贴板记录", systemImage: "doc.on.clipboard")
             } description: {
-                VStack(spacing: 10) {
-                    Text("复制任何内容后自动出现在这里")
-                    HStack(spacing: 4) {
-                        ForEach(prefs.hotKey.glyphs, id: \.self) { glyph in
-                            KeyCap(label: glyph)
-                        }
-                        Text("随时呼出面板")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                Text("复制任何内容后自动出现在这里")
             }
         } else if !model.query.isEmpty {
             ContentUnavailableView {
@@ -628,11 +618,11 @@ struct HistoryPanelView: View {
     private var permissionNotice: some View {
         HStack(spacing: 8) {
             Image(systemName: "hand.raised.fill")
-                .font(.system(size: 11))
+                .font(.subheadline)
                 .foregroundStyle(.orange)
 
             Text("已复制。授予辅助功能权限后，才能直接粘贴到当前应用。")
-                .font(.system(size: 11))
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
 
@@ -648,7 +638,7 @@ struct HistoryPanelView: View {
                 model.showsPastePermissionNotice = false
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.borderless)
@@ -672,7 +662,7 @@ struct HistoryPanelView: View {
                                 .fill(Color.orange)
                                 .frame(width: 6, height: 6)
                             Text(pauseLabel)
-                                .font(.system(size: 10.5, weight: .medium))
+                                .font(.caption.weight(.medium))
                                 .foregroundStyle(.orange)
                                 .monospacedDigit()
                         }
@@ -688,7 +678,7 @@ struct HistoryPanelView: View {
                             .fill(prefs.sanitizeLinks ? Color.green : Color.secondary.opacity(0.4))
                             .frame(width: 6, height: 6)
                         Text(prefs.sanitizeLinks ? "链接自动消毒中" : "链接消毒已暂停")
-                            .font(.system(size: 10.5))
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -705,23 +695,24 @@ struct HistoryPanelView: View {
                         .scaleEffect(0.6)
                         .frame(width: 10, height: 10)
                     Text("识别图片文字…")
-                        .font(.system(size: 10))
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 .transition(.opacity)
             }
 
+            // 列表为空时 ⏎ 无事可做，不必提示
             if !model.canAutoPaste, prefs.pasteAutomatically, !model.isSnippetsMode,
-               showsInspector, !model.showsPastePermissionNotice {
+               showsInspector, !model.showsPastePermissionNotice, !model.filtered.isEmpty {
                 // 没有辅助功能权限时 ⏎ 只能复制，这里说明原因并直接送到设置页
                 Button {
                     AccessibilityService.openSettingsPane()
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "hand.raised.fill")
-                            .font(.system(size: 9.5))
+                            .font(.caption)
                         Text("⏎ 仅复制")
-                            .font(.system(size: 10.5))
+                            .font(.caption)
                     }
                     .foregroundStyle(.orange)
                     .contentShape(Rectangle())
@@ -738,10 +729,6 @@ struct HistoryPanelView: View {
             } else {
                 shortcutHint(keys: ["↑", "↓"], label: "选择")
                 shortcutHint(keys: ["⏎"], label: "粘贴")
-                if showsInspector {
-                    shortcutHint(keys: ["⇧⏎"], label: "纯文本")
-                    shortcutHint(keys: ["⌘⏎"], label: "仅复制")
-                }
             }
             shortcutHint(keys: ["⎋"], label: "关闭")
         }
@@ -763,7 +750,7 @@ struct HistoryPanelView: View {
                 KeyCap(label: key)
             }
             Text(label)
-                .font(.system(size: 10))
+                .font(.caption)
                 .foregroundStyle(.secondary)
         }
     }
@@ -831,14 +818,14 @@ private struct HistoryRowView: View {
             VStack(alignment: .leading, spacing: 2.5) {
                 HStack(spacing: 5) {
                     titleView
-                        .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                        .font(.body.weight(isSelected ? .medium : .regular))
                         .lineLimit(1)
 
                     Spacer(minLength: 0)
 
                     if item.isPinned {
                         Image(systemName: "pin.fill")
-                            .font(.system(size: 8.5, weight: .medium))
+                            .font(.caption.weight(.medium))
                             .foregroundStyle(isSelected ? Color.white.opacity(0.9) : Color.orange)
                             .rotationEffect(.degrees(45))
                     }
@@ -848,16 +835,16 @@ private struct HistoryRowView: View {
                     sourceLabel
 
                     Text(RelativeTime.string(from: item.updatedAt))
-                        .font(.system(size: 11))
+                        .font(.subheadline)
                         .foregroundStyle(isSelected ? Color.white.opacity(0.84) : Color.secondary)
                         .lineLimit(1)
 
                     if let detail = detailText {
                         Text("·")
-                            .font(.system(size: 11))
+                            .font(.subheadline)
                             .foregroundStyle(isSelected ? Color.white.opacity(0.6) : Color.secondary.opacity(0.6))
                         Text(detail)
-                            .font(.system(size: 11))
+                            .font(.subheadline)
                             .foregroundStyle(isSelected ? Color.white.opacity(0.84) : Color.secondary)
                             .lineLimit(1)
                             .fixedSize()
@@ -887,7 +874,7 @@ private struct HistoryRowView: View {
 
             if index < 9 {
                 Text("⌘\(index + 1)")
-                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                    .font(.system(.caption, design: .rounded, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(
                         isSelected
@@ -905,9 +892,9 @@ private struct HistoryRowView: View {
         }
     }
 
+    /// 列表行只标出「显示的不是全文」；字数、行数留给详情区，免得和时间挤在同一层
     private var detailText: String? {
-        if store.isTruncated(item) { return "长文本" }
-        return item.detailText
+        store.isTruncated(item) ? "长文本" : nil
     }
 
     /// 来源应用：有图标就只画图标，名字放进 tooltip。
@@ -923,7 +910,7 @@ private struct HistoryRowView: View {
                 .help(item.sourceApp ?? "")
         } else if let source = item.sourceApp, !source.isEmpty {
             Text(source)
-                .font(.system(size: 11))
+                .font(.subheadline)
                 .foregroundStyle(isSelected ? Color.white.opacity(0.84) : Color.secondary)
                 .lineLimit(1)
         }
@@ -1021,14 +1008,11 @@ private struct DetailPreviewPane: View {
     private var inspectorHeader: some View {
         HStack(spacing: 8) {
             Label(item.kind.label, systemImage: item.kind.symbolName)
-                .font(.system(size: 12, weight: .medium))
+                .font(.callout.weight(.medium))
                 .foregroundStyle(.secondary)
 
             if item.isPinned {
                 StatusPill(title: "已置顶", symbol: "pin.fill", tint: .orange)
-            }
-            if item.isSanitized {
-                StatusPill(title: "已消毒", symbol: "checkmark.shield.fill", tint: .green)
             }
 
             Spacer(minLength: 4)
@@ -1038,7 +1022,7 @@ private struct DetailPreviewPane: View {
                     useMonospace.toggle()
                 } label: {
                     Image(systemName: "chevron.left.forwardslash.chevron.right")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(useMonospace ? Color.accentColor : Color.secondary)
                 }
                 .buttonStyle(.borderless)
@@ -1048,7 +1032,7 @@ private struct DetailPreviewPane: View {
             if item.kind == .link {
                 Button(action: onOpenLink) {
                     Image(systemName: "safari")
-                        .font(.system(size: 12))
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.borderless)
@@ -1063,7 +1047,7 @@ private struct DetailPreviewPane: View {
                     }
                 } label: {
                     Image(systemName: "folder")
-                        .font(.system(size: 12))
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.borderless)
@@ -1072,7 +1056,7 @@ private struct DetailPreviewPane: View {
 
             Button(action: onTogglePin) {
                 Image(systemName: item.isPinned ? "pin.fill" : "pin")
-                    .font(.system(size: 11.5))
+                    .font(.subheadline)
                     .foregroundStyle(item.isPinned ? Color.orange : Color.secondary)
             }
             .buttonStyle(.borderless)
@@ -1080,7 +1064,7 @@ private struct DetailPreviewPane: View {
 
             Button(role: .destructive, action: onDelete) {
                 Image(systemName: "trash")
-                    .font(.system(size: 11.5))
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.borderless)
@@ -1119,9 +1103,8 @@ private struct DetailPreviewPane: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Label("图片里的文字", systemImage: "text.viewfinder")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.accentColor)
-                    StatusPill(title: "本地识别", tint: .secondary)
                     Spacer()
                     Button("复制文字") {
                         PasteboardWriter.write(text: text)
@@ -1132,7 +1115,7 @@ private struct DetailPreviewPane: View {
                 }
 
                 Text(text)
-                    .font(.system(size: 12))
+                    .font(.callout)
                     .lineSpacing(3)
                     .foregroundStyle(.primary)
                     .textSelection(.enabled)
@@ -1150,10 +1133,10 @@ private struct DetailPreviewPane: View {
         } else {
             HStack(spacing: 8) {
                 Image(systemName: "text.viewfinder")
-                    .font(.system(size: 12))
+                    .font(.callout)
                     .foregroundStyle(.secondary)
                 Text("尚未识别文字")
-                    .font(.system(size: 11.5))
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 Button("提取文字并粘贴") {
@@ -1177,8 +1160,8 @@ private struct DetailPreviewPane: View {
         return VStack(alignment: .leading, spacing: 10) {
             Text(Self.highlightedString(content, query: query))
                 .font(useMonospace
-                    ? .system(size: 12, design: .monospaced)
-                    : .system(size: 13))
+                    ? .system(.callout, design: .monospaced)
+                    : .body)
                 .lineSpacing(3.5)
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
@@ -1198,13 +1181,13 @@ private struct DetailPreviewPane: View {
                check.changed {
                 HStack(spacing: 8) {
                     Image(systemName: "link.badge.plus")
-                        .font(.system(size: 11.5))
+                        .font(.subheadline)
                         .foregroundStyle(Color.accentColor)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("文本内含可消毒链接（共 \(check.removedParams.count) 个追踪参数）")
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.subheadline.weight(.medium))
                         Text(check.sanitized)
-                            .font(.system(size: 10.5, design: .monospaced))
+                            .font(.system(.caption, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -1233,16 +1216,16 @@ private struct DetailPreviewPane: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text(item.isSanitized ? "消毒后的干净链接" : "链接地址")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("打开链接", action: onOpenLink)
                         .buttonStyle(.link)
-                        .font(.system(size: 11))
+                        .font(.subheadline)
                 }
 
                 Text(Self.highlightedString(item.body, query: query))
-                    .font(.system(size: 12.5, design: .monospaced))
+                    .font(.system(.callout, design: .monospaced))
                     .foregroundStyle(.primary)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1262,12 +1245,12 @@ private struct DetailPreviewPane: View {
             } else {
                 HStack(spacing: 6) {
                     Image(systemName: sanitizerRules.enabled ? "checkmark.circle" : "pause.circle")
-                        .font(.system(size: 11.5))
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Text(sanitizerRules.enabled
                         ? "此链接未命中追踪参数规则，已保持原样。"
                         : "链接自动消毒已关闭，未对此链接进行处理。")
-                        .font(.system(size: 11.5))
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
                 .padding(.top, 2)
@@ -1280,57 +1263,11 @@ private struct DetailPreviewPane: View {
         let removedParams = analysis?.removedParams.isEmpty == false
             ? (analysis?.removedParams ?? [])
             : Self.diffQueryParamNames(raw: raw, clean: item.body)
-
-        return VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 6) {
-                Label("URL 消毒详情", systemImage: "wand.and.stars")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.green)
-
-                if let rule = analysis?.matchedRule {
-                    StatusPill(title: rule, tint: .secondary)
-                }
-
-                Spacer()
-
-                Button("粘贴原文 (⌥⏎)", action: onActivateOriginal)
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-            }
-
-            if !removedParams.isEmpty {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("已移除 \(removedParams.count) 个追踪参数")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-
-                    FlowLayout(spacing: 5, lineSpacing: 5) {
-                        ForEach(Array(removedParams.enumerated()), id: \.offset) { _, param in
-                            TokenChip(text: param, tint: .red, fillOpacity: 0.09, strikethrough: true)
-                        }
-                    }
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("原始链接")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.tertiary)
-                Text(raw)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .padding(11)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.green.opacity(0.06))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(Color.green.opacity(0.22), lineWidth: 0.5)
+        return SanitizationDiffCard(
+            raw: raw,
+            ruleName: RuleNameDisplay.title(for: analysis?.matchedRule),
+            removedParams: removedParams,
+            onActivateOriginal: onActivateOriginal
         )
     }
 
@@ -1348,7 +1285,7 @@ private struct DetailPreviewPane: View {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
                             Text(url.lastPathComponent)
-                                .font(.system(size: 12.5, weight: .medium))
+                                .font(.callout.weight(.medium))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
                             if !exists {
@@ -1356,7 +1293,7 @@ private struct DetailPreviewPane: View {
                             }
                         }
                         Text(url.path)
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.system(.subheadline, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1395,13 +1332,13 @@ private struct DetailPreviewPane: View {
                         Text(detail)
                     }
                 }
-                .font(.system(size: 11))
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
 
                 if item.useCount > 0 {
                     Text("已使用 \(item.useCount) 次")
-                        .font(.system(size: 10))
+                        .font(.caption)
                         .foregroundStyle(.tertiary)
                 }
             }
@@ -1495,6 +1432,70 @@ private struct DetailPreviewPane: View {
     }
 }
 
+// MARK: - URL 消毒对比卡片
+
+private struct SanitizationDiffCard: View {
+
+    let raw: String
+    let ruleName: String?
+    let removedParams: [String]
+    let onActivateOriginal: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                Label("URL 消毒详情", systemImage: "wand.and.stars")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.green)
+
+                if let ruleName {
+                    StatusPill(title: ruleName, tint: .secondary)
+                }
+
+                Spacer()
+
+                Button("粘贴原文 (⌥⏎)", action: onActivateOriginal)
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+            }
+
+            if !removedParams.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("已移除 \(removedParams.count) 个追踪参数")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+
+                    FlowLayout(spacing: 5, lineSpacing: 5) {
+                        ForEach(Array(removedParams.enumerated()), id: \.offset) { _, param in
+                            TokenChip(text: param, tint: .red, fillOpacity: 0.09, strikethrough: true)
+                        }
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("原始链接")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                Text(raw)
+                    .font(.system(.subheadline, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(11)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.green.opacity(0.06))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color.green.opacity(0.22), lineWidth: 0.5)
+        )
+    }
+}
+
 // MARK: - 片段列表单行
 
 private struct SnippetRowView: View {
@@ -1517,29 +1518,21 @@ private struct SnippetRowView: View {
                 .frame(width: 28, height: 28)
                 .overlay(
                     Image(systemName: "bookmark.fill")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(isSelected ? Color.white : Color.accentColor)
                 )
 
             VStack(alignment: .leading, spacing: 2.5) {
                 Text(snippet.displayTitle)
-                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                    .font(.body.weight(isSelected ? .medium : .regular))
                     .foregroundStyle(isSelected ? Color.white : Color.primary)
                     .lineLimit(1)
 
                 HStack(spacing: 4) {
                     Text(snippet.previewText)
-                        .font(.system(size: 11))
+                        .font(.subheadline)
                         .foregroundStyle(isSelected ? Color.white.opacity(0.84) : Color.secondary)
                         .lineLimit(1)
-
-                    if !snippet.trimmedGroup.isEmpty {
-                        StatusPill(
-                            title: snippet.trimmedGroup,
-                            tint: .secondary,
-                            onInvertedBackground: isSelected
-                        )
-                    }
 
                     // 标签最多展示两个，其余折叠成 +n
                     let tags = snippet.normalizedTags
@@ -1552,7 +1545,7 @@ private struct SnippetRowView: View {
                     }
                     if tags.count > 2 {
                         Text("+\(tags.count - 2)")
-                            .font(.system(size: 9.5, weight: .medium))
+                            .font(.caption.weight(.medium))
                             .foregroundStyle(isSelected ? Color.white.opacity(0.8) : Color.secondary)
                     }
 
@@ -1562,7 +1555,7 @@ private struct SnippetRowView: View {
 
             if index < 9 {
                 Text("⌘\(index + 1)")
-                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                    .font(.system(.caption, design: .rounded, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(
                         isSelected
@@ -1642,7 +1635,7 @@ private struct SnippetEditorPane: View {
             // 输入停下来再落盘，避免每敲一个字都写一次数据库
             saveTask?.cancel()
             saveTask = Task {
-                try? await Task.sleep(nanoseconds: 450_000_000)
+                try? await Task.sleep(for: .milliseconds(450))
                 guard !Task.isCancelled else { return }
                 onSave(newValue)
             }
@@ -1656,12 +1649,12 @@ private struct SnippetEditorPane: View {
     private var header: some View {
         HStack(spacing: 8) {
             Image(systemName: "bookmark.fill")
-                .font(.system(size: 12))
+                .font(.callout)
                 .foregroundStyle(Color.accentColor)
 
             TextField("片段标题", text: $draft.title)
                 .textFieldStyle(.plain)
-                .font(.system(size: 13, weight: .medium))
+                .font(.body.weight(.medium))
                 .labelsHidden()
 
             Spacer(minLength: 6)
@@ -1670,7 +1663,7 @@ private struct SnippetEditorPane: View {
                 useMonospace.toggle()
             } label: {
                 Image(systemName: "chevron.left.forwardslash.chevron.right")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.subheadline.weight(.medium))
                     .foregroundStyle(useMonospace ? Color.accentColor : Color.secondary)
             }
             .buttonStyle(.borderless)
@@ -1678,7 +1671,7 @@ private struct SnippetEditorPane: View {
 
             Button(role: .destructive, action: onDelete) {
                 Image(systemName: "trash")
-                    .font(.system(size: 11.5))
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.borderless)
@@ -1692,7 +1685,7 @@ private struct SnippetEditorPane: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Text("分组")
-                    .font(.system(size: 11))
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                 TextField("可留空，或输入新分组名", text: $draft.group)
                     .textFieldStyle(.roundedBorder)
@@ -1706,8 +1699,8 @@ private struct SnippetEditorPane: View {
 
             TextEditor(text: $draft.body)
                 .font(useMonospace
-                    ? .system(size: 12, design: .monospaced)
-                    : .system(size: 13))
+                    ? .system(.callout, design: .monospaced)
+                    : .body)
                 .lineSpacing(3)
                 .scrollContentBackground(.hidden)
                 .padding(8)
@@ -1722,7 +1715,7 @@ private struct SnippetEditorPane: View {
                 .overlay(alignment: .topLeading) {
                     if draft.body.isEmpty {
                         Text("片段正文")
-                            .font(.system(size: 13))
+                            .font(.body)
                             .foregroundStyle(.tertiary)
                             .padding(.horizontal, 13)
                             .padding(.vertical, 16)
@@ -1736,13 +1729,13 @@ private struct SnippetEditorPane: View {
     private var footer: some View {
         HStack(spacing: 8) {
             Text("\(draft.body.count) 字符")
-                .font(.system(size: 11))
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
 
             if draft.useCount > 0 {
                 Text("· 已使用 \(draft.useCount) 次")
-                    .font(.system(size: 11))
+                    .font(.subheadline)
                     .foregroundStyle(.tertiary)
             }
 

@@ -40,15 +40,26 @@ enum PasteboardWriter {
             // 纯文本目标仍然拿得到 .string。
             if !options.plainText,
                let richURL = store.blobStore.richURL(for: item),
-               let richKind = item.richType,
-               let data = try? Data(contentsOf: richURL) {
-                pasteboard.setData(data, forType: richKind.pasteboardType)
+               let richKind = item.richType {
+                do {
+                    let data = try Data(contentsOf: richURL)
+                    pasteboard.setData(data, forType: richKind.pasteboardType)
+                } catch {
+                    // 富文本文件丢了就退回纯文本，不打断粘贴
+                    DebugLog.write("paste: 读取富文本失败 \(richURL.lastPathComponent): \(error)")
+                }
             }
             pasteboard.setString(text, forType: .string)
 
         case .image:
-            guard let url = store.blobStore.rawImageURL(for: item),
-                  let data = try? Data(contentsOf: url) else { return false }
+            guard let url = store.blobStore.rawImageURL(for: item) else { return false }
+            let data: Data
+            do {
+                data = try Data(contentsOf: url)
+            } catch {
+                DebugLog.write("paste: 读取图片失败 \(url.lastPathComponent): \(error)")
+                return false
+            }
             pasteboard.setData(data, forType: .png)
             if let image = NSImage(data: data) {
                 pasteboard.setData(image.tiffRepresentation, forType: .tiff)
@@ -79,7 +90,6 @@ enum PasteboardWriter {
         return true
     }
 
-    /// 把 OCR 识别出的文字写进剪贴板
     @discardableResult
     static func write(text: String) -> Bool {
         guard !text.isEmpty else { return false }
@@ -113,7 +123,7 @@ enum PasteboardWriter {
                 return
             }
             if !target.isActive {
-                target.activate(options: [.activateIgnoringOtherApps])
+                target.activate()
                 DebugLog.write("paste: 激活 \(bundleID ?? "?") -> active=\(target.isActive)")
             }
             // 直接投递到目标进程：不依赖「谁在前台」，也绕开激活动画的时序

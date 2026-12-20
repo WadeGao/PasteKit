@@ -10,7 +10,8 @@ import CryptoKit
 import CoreGraphics
 import ImageIO
 
-final class HistoryStore {
+/// 所有可变状态都由 `lock`（或 `SQLiteDatabase` 自己的锁）保护，可以在后台队列访问。
+final class HistoryStore: @unchecked Sendable {
 
     let database: SQLiteDatabase
     let blobStore: BlobStore
@@ -132,60 +133,89 @@ final class HistoryStore {
         if let existing = item(matchingFingerprint: payload.fingerprint) {
             // 重复复制同一份内容：不新增行，把旧条目顶到最前面，
             // 同时刷新来源应用与时间，否则列表里会显示成「原来那次复制」。
-            try? bumpDuplicate(
-                id: existing.id,
-                date: now,
-                sourceApp: payload.sourceApp,
-                sourceBundle: payload.sourceBundle
-            )
+            do {
+                try bumpDuplicate(
+                    id: existing.id,
+                    date: now,
+                    sourceApp: payload.sourceApp,
+                    sourceBundle: payload.sourceBundle
+                )
+            } catch {
+                NSLog("PasteKit 更新重复条目失败: \(error)")
+            }
             return item(id: existing.id) ?? existing
         }
 
+        let blobs = StoredBlobs(imageFile: imageFile, thumbFile: thumbFile, richFile: richFile)
         do {
             let stmt = try preparedInsert()
-            stmt.reset()
-            stmt.bind(1, payload.kind.rawValue)
-            stmt.bind(2, payload.body)
-            if let raw = payload.rawBody { stmt.bind(3, raw) } else { stmt.bindNull(3) }
-            if let imageFile { stmt.bind(4, imageFile) } else { stmt.bindNull(4) }
-            if let thumbFile { stmt.bind(5, thumbFile) } else { stmt.bindNull(5) }
-            if let app = payload.sourceApp { stmt.bind(6, app) } else { stmt.bindNull(6) }
-            if let bundle = payload.sourceBundle { stmt.bind(7, bundle) } else { stmt.bindNull(7) }
-            stmt.bind(8, now.timeIntervalSince1970)
-            stmt.bind(9, now.timeIntervalSince1970)
-            stmt.bind(10, Int64(0))
-            stmt.bind(11, Int64(0))
-            stmt.bind(12, byteSize)
-            stmt.bind(13, payload.isSanitized ? 1 : 0)
-            stmt.bind(14, payload.fingerprint)
-            if let richFile { stmt.bind(15, richFile) } else { stmt.bindNull(15) }
-            if let richType = payload.richType { stmt.bind(16, richType.rawValue) } else { stmt.bindNull(16) }
+            bindInsert(stmt, payload: payload, blobs: blobs, byteSize: byteSize, now: now)
             try stmt.step()
-
-            return ClipboardItem(
-                id: database.lastInsertRowID(),
-                kind: payload.kind,
-                body: payload.body,
-                rawBody: payload.rawBody,
-                imageFile: imageFile,
-                thumbFile: thumbFile,
-                sourceApp: payload.sourceApp,
-                sourceBundle: payload.sourceBundle,
-                createdAt: now,
-                updatedAt: now,
-                isPinned: false,
-                useCount: 0,
-                byteSize: byteSize,
-                isSanitized: payload.isSanitized,
-                fingerprint: payload.fingerprint,
-                ocrText: nil,
-                richFile: richFile,
-                richType: payload.richType
-            )
+            return makeItem(payload: payload, blobs: blobs, byteSize: byteSize, now: now)
         } catch {
             NSLog("PasteKit 写入失败: \(error)")
             return nil
         }
+    }
+
+    private struct StoredBlobs {
+        var imageFile: String?
+        var thumbFile: String?
+        var richFile: String?
+    }
+
+    private func bindInsert(
+        _ stmt: SQLiteStatement,
+        payload: CapturedPayload,
+        blobs: StoredBlobs,
+        byteSize: Int,
+        now: Date
+    ) {
+        stmt.reset()
+        stmt.bind(1, payload.kind.rawValue)
+        stmt.bind(2, payload.body)
+        if let raw = payload.rawBody { stmt.bind(3, raw) } else { stmt.bindNull(3) }
+        if let imageFile = blobs.imageFile { stmt.bind(4, imageFile) } else { stmt.bindNull(4) }
+        if let thumbFile = blobs.thumbFile { stmt.bind(5, thumbFile) } else { stmt.bindNull(5) }
+        if let app = payload.sourceApp { stmt.bind(6, app) } else { stmt.bindNull(6) }
+        if let bundle = payload.sourceBundle { stmt.bind(7, bundle) } else { stmt.bindNull(7) }
+        stmt.bind(8, now.timeIntervalSince1970)
+        stmt.bind(9, now.timeIntervalSince1970)
+        stmt.bind(10, Int64(0))
+        stmt.bind(11, Int64(0))
+        stmt.bind(12, byteSize)
+        stmt.bind(13, payload.isSanitized ? 1 : 0)
+        stmt.bind(14, payload.fingerprint)
+        if let richFile = blobs.richFile { stmt.bind(15, richFile) } else { stmt.bindNull(15) }
+        if let richType = payload.richType { stmt.bind(16, richType.rawValue) } else { stmt.bindNull(16) }
+    }
+
+    private func makeItem(
+        payload: CapturedPayload,
+        blobs: StoredBlobs,
+        byteSize: Int,
+        now: Date
+    ) -> ClipboardItem {
+        ClipboardItem(
+            id: database.lastInsertRowID(),
+            kind: payload.kind,
+            body: payload.body,
+            rawBody: payload.rawBody,
+            imageFile: blobs.imageFile,
+            thumbFile: blobs.thumbFile,
+            sourceApp: payload.sourceApp,
+            sourceBundle: payload.sourceBundle,
+            createdAt: now,
+            updatedAt: now,
+            isPinned: false,
+            useCount: 0,
+            byteSize: byteSize,
+            isSanitized: payload.isSanitized,
+            fingerprint: payload.fingerprint,
+            ocrText: nil,
+            richFile: blobs.richFile,
+            richType: payload.richType
+        )
     }
 
     private func preparedInsert() throws -> SQLiteStatement {
@@ -383,7 +413,11 @@ final class HistoryStore {
 
     func touch(id: Int64) {
         lock.lock(); defer { lock.unlock() }
-        try? touch(id: id, date: Date())
+        do {
+            try touch(id: id, date: Date())
+        } catch {
+            NSLog("PasteKit 更新使用次数失败: \(error)")
+        }
     }
 
     func setPinned(_ id: Int64, pinned: Bool) {
@@ -543,15 +577,8 @@ enum Fingerprint {
     /// 缩到固定小图后取出 RGBA 字节：尺寸归一、抗锯齿也一致，
     /// 于是「同一张图」无论用什么格式复制过来都会得到同一串字节。
     private static func normalizedPixels(from data: Data, side: Int = 64) -> Data? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: side,
-        ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            return nil
-        }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = ImageDownsampling.thumbnail(from: source, maxPixel: CGFloat(side)) else { return nil }
 
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in

@@ -19,6 +19,8 @@ final class BlobStore {
     private let rich: URL
 
     private static let thumbMaxPixel = 420
+    /// 缩略图 JPEG 质量：0.74 在体积与清晰度之间取平衡
+    private static let thumbQuality = 0.74
 
     init(root: URL) {
         self.root = root
@@ -26,9 +28,13 @@ final class BlobStore {
         self.thumbs = root.appendingPathComponent("Thumbs", isDirectory: true)
         self.rich = root.appendingPathComponent("Rich", isDirectory: true)
         let fm = FileManager.default
-        try? fm.createDirectory(at: blobs, withIntermediateDirectories: true)
-        try? fm.createDirectory(at: thumbs, withIntermediateDirectories: true)
-        try? fm.createDirectory(at: rich, withIntermediateDirectories: true)
+        for directory in [blobs, thumbs, rich] {
+            do {
+                try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+            } catch {
+                DebugLog.write("blob: 创建目录失败 \(directory.path): \(error)")
+            }
+        }
     }
 
     // MARK: - 写入
@@ -37,7 +43,6 @@ final class BlobStore {
         var file: String
         var thumb: String?
         var byteSize: Int
-        var pixelSize: CGSize
     }
 
     /// 把剪贴板里的图片数据落盘。返回 nil 表示数据不可用。
@@ -50,10 +55,16 @@ final class BlobStore {
         let fileURL = blobs.appendingPathComponent(file)
         if !FileManager.default.fileExists(atPath: fileURL.path) {
             if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
-                try? data.write(to: fileURL, options: .atomic)
+                do {
+                    try data.write(to: fileURL, options: .atomic)
+                } catch {
+                    DebugLog.write("blob: 写入原图失败 \(file): \(error)")
+                }
             } else if let destination = CGImageDestinationCreateWithURL(fileURL as CFURL, UTType.png.identifier as CFString, 1, nil) {
                 CGImageDestinationAddImage(destination, image, nil)
-                CGImageDestinationFinalize(destination)
+                if !CGImageDestinationFinalize(destination) {
+                    DebugLog.write("blob: 转存 PNG 失败 \(file)")
+                }
             }
         }
 
@@ -63,7 +74,7 @@ final class BlobStore {
         if !FileManager.default.fileExists(atPath: thumbURL.path) {
             if let thumb = Self.makeThumbnail(from: source, maxPixel: Self.thumbMaxPixel),
                let destination = CGImageDestinationCreateWithURL(thumbURL as CFURL, UTType.jpeg.identifier as CFString, 1, nil) {
-                CGImageDestinationAddImage(destination, thumb, [kCGImageDestinationLossyCompressionQuality: 0.74] as CFDictionary)
+                CGImageDestinationAddImage(destination, thumb, [kCGImageDestinationLossyCompressionQuality: Self.thumbQuality] as CFDictionary)
                 if !CGImageDestinationFinalize(destination) {
                     thumbResult = nil
                 }
@@ -74,12 +85,7 @@ final class BlobStore {
 
         let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path)
         let bytes = (attributes?[.size] as? Int) ?? data.count
-        return StoredImage(
-            file: file,
-            thumb: thumbResult,
-            byteSize: bytes,
-            pixelSize: CGSize(width: image.width, height: image.height)
-        )
+        return StoredImage(file: file, thumb: thumbResult, byteSize: bytes)
     }
 
     // MARK: - 富文本
@@ -105,13 +111,8 @@ final class BlobStore {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
-    private static func makeThumbnail(from source: CGImageSource, maxPixel: Int) -> CGImage? {        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
-            kCGImageSourceShouldCacheImmediately: true,
-        ]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    private static func makeThumbnail(from source: CGImageSource, maxPixel: Int) -> CGImage? {
+        ImageDownsampling.thumbnail(from: source, maxPixel: CGFloat(maxPixel))
     }
 
     // MARK: - 读取
@@ -147,16 +148,20 @@ final class BlobStore {
 
     func removeBlobs(for item: ClipboardItem) {
         let fm = FileManager.default
-        if let file = item.imageFile { try? fm.removeItem(at: blobs.appendingPathComponent(file)) }
-        if let thumb = item.thumbFile { try? fm.removeItem(at: thumbs.appendingPathComponent(thumb)) }
-        if let richFile = item.richFile { try? fm.removeItem(at: rich.appendingPathComponent(richFile)) }
+        if let file = item.imageFile { removeItem(at: blobs.appendingPathComponent(file), fm: fm) }
+        if let thumb = item.thumbFile { removeItem(at: thumbs.appendingPathComponent(thumb), fm: fm) }
+        if let richFile = item.richFile { removeItem(at: rich.appendingPathComponent(richFile), fm: fm) }
     }
 
     func removeAllBlobs() {
         let fm = FileManager.default
         for directory in [blobs, thumbs, rich] {
-            try? fm.removeItem(at: directory)
-            try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
+            removeItem(at: directory, fm: fm)
+            do {
+                try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+            } catch {
+                DebugLog.write("blob: 重建目录失败 \(directory.path): \(error)")
+            }
         }
     }
 
@@ -167,7 +172,7 @@ final class BlobStore {
         let fm = FileManager.default
         for directory in [blobs, thumbs, rich] {
             for name in names {
-                try? fm.removeItem(at: directory.appendingPathComponent(name))
+                removeItem(at: directory.appendingPathComponent(name), fm: fm)
             }
         }
     }
@@ -176,9 +181,9 @@ final class BlobStore {
     func collectGarbage(referenced: Set<String>) {
         let fm = FileManager.default
         for directory in [blobs, thumbs, rich] {
-            guard let files = try? fm.contentsOfDirectory(atPath: directory.path) else { continue }
+            guard let files = directoryContents(directory, fm: fm) else { continue }
             for name in files where !referenced.contains(name) {
-                try? fm.removeItem(at: directory.appendingPathComponent(name))
+                removeItem(at: directory.appendingPathComponent(name), fm: fm)
             }
         }
     }
@@ -187,12 +192,33 @@ final class BlobStore {
         let fm = FileManager.default
         var total = 0
         for directory in [blobs, thumbs, rich] {
-            guard let files = try? fm.contentsOfDirectory(atPath: directory.path) else { continue }
+            guard let files = directoryContents(directory, fm: fm) else { continue }
             for name in files {
                 let attrs = try? fm.attributesOfItem(atPath: directory.appendingPathComponent(name).path)
                 total += (attrs?[.size] as? Int) ?? 0
             }
         }
         return total
+    }
+
+    // MARK: - 文件操作
+
+    private func removeItem(at url: URL, fm: FileManager) {
+        do {
+            try fm.removeItem(at: url)
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError {
+            // 文件本来就不在：按文件名删时三个目录都会试一遍，属于正常路径
+        } catch {
+            DebugLog.write("blob: 删除失败 \(url.path): \(error)")
+        }
+    }
+
+    private func directoryContents(_ directory: URL, fm: FileManager) -> [String]? {
+        do {
+            return try fm.contentsOfDirectory(atPath: directory.path)
+        } catch {
+            DebugLog.write("blob: 读取目录失败 \(directory.path): \(error)")
+            return nil
+        }
     }
 }

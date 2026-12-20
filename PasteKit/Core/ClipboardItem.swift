@@ -226,7 +226,6 @@ extension ClipboardItem {
 
     // MARK: OCR 与富文本
 
-    /// 是否带有 OCR 文字（图片条目才有意义）
     var hasOCRText: Bool {
         guard let ocrText else { return false }
         return !ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -243,7 +242,6 @@ extension ClipboardItem {
         return flattened.count > 40 ? String(flattened.prefix(40)) + "…" : flattened
     }
 
-    /// 是否保存了可还原格式的富文本
     var hasRichText: Bool {
         richFile != nil && richType != nil
     }
@@ -261,17 +259,22 @@ extension ClipboardItem {
 
 enum RelativeTime {
 
-    private static let formatter: RelativeDateTimeFormatter = {
+    /// 只读格式化调用是线程安全的；表单器本身不是 Sendable，用 nonisolated(unsafe) 跳过并发检查
+    nonisolated(unsafe) private static let formatter: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
         f.unitsStyle = .short
         f.locale = Locale(identifier: "zh_Hans_CN")
         return f
     }()
 
+    private static let justNowSeconds: TimeInterval = 45
+    private static let oneHourSeconds: TimeInterval = 3600
+    private static let secondsPerMinute: TimeInterval = 60
+
     static func string(from date: Date) -> String {
         let delta = Date().timeIntervalSince(date)
-        if delta < 45 { return "刚刚" }
-        if delta < 3600 { return "\(Int(delta / 60)) 分钟前" }
+        if delta < justNowSeconds { return "刚刚" }
+        if delta < oneHourSeconds { return "\(Int(delta / secondsPerMinute)) 分钟前" }
         return formatter.localizedString(for: date, relativeTo: Date())
     }
 }

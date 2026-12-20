@@ -16,7 +16,7 @@ struct KeyCap: View {
 
     var body: some View {
         Text(label)
-            .font(.system(size: 10, weight: .medium, design: .rounded))
+            .font(.system(.caption, design: .rounded, weight: .medium))
             .foregroundStyle(prominent ? .primary : .secondary)
             .padding(.horizontal, 5)
             .padding(.vertical, 2)
@@ -45,10 +45,10 @@ struct StatusPill: View {
         HStack(spacing: 3) {
             if let symbol {
                 Image(systemName: symbol)
-                    .font(.system(size: 8.5, weight: .semibold))
+                    .font(.caption.weight(.semibold))
             }
             Text(title)
-                .font(.system(size: 9.5, weight: .medium))
+                .font(.caption.weight(.medium))
         }
         .foregroundStyle(onInvertedBackground ? Color.white : tint)
         .padding(.horizontal, 6)
@@ -70,7 +70,7 @@ struct TokenChip: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+            .font(.system(.caption, design: .monospaced, weight: .medium))
             .strikethrough(strikethrough, color: tint.opacity(0.7))
             .foregroundStyle(tint)
             .padding(.horizontal, 6)

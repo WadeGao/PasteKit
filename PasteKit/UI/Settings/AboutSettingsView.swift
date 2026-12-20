@@ -62,7 +62,7 @@ struct AboutSettingsView: View {
                 } label: {
                     Text("本地存储目录")
                     Text("~/Library/Application Support/PasteKit")
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.system(.subheadline, design: .monospaced))
                         .textSelection(.enabled)
                 }
             } header: {

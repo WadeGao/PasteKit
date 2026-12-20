@@ -2,8 +2,6 @@
 //  UserRule.swift
 //  PasteKit
 //
-//  Created by wade on 12/2/26.
-//
 
 import Foundation
 
@@ -21,7 +19,6 @@ struct UserRule: Codable, Identifiable, Sendable, Equatable, Hashable {
     var params: [String]
     /// 例外：即使在内置规则里也要保留的参数名
     var keep: [String]
-    /// 是否启用
     var enabled: Bool
     /// 用户备注，可空
     var note: String
@@ -58,13 +55,5 @@ struct UserRule: Codable, Identifiable, Sendable, Equatable, Hashable {
         while value.hasPrefix(".") { value.removeFirst() }
         while value.hasSuffix(".") { value.removeLast() }
         return value
-    }
-
-    /// host 是否命中本规则（`example.com` 命中 `a.b.example.com`）。
-    func matches(host: String) -> Bool {
-        let normalizedHost = UserRule.normalizeDomain(host)
-        let target = normalizedDomain
-        guard !normalizedHost.isEmpty, !target.isEmpty else { return false }
-        return normalizedHost == target || normalizedHost.hasSuffix("." + target)
     }
 }

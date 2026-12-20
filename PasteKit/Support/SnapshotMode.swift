@@ -9,6 +9,7 @@
 import SwiftUI
 import AppKit
 
+@MainActor
 enum SnapshotMode {
 
     static var isActive = false
