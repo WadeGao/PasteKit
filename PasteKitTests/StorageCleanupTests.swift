@@ -50,7 +50,7 @@ struct StorageCleanupTests {
     private func makeStore() throws -> HistoryStore {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("PasteKitCleanup-\(UUID().uuidString)", isDirectory: true)
-        return try HistoryStore(directory: directory)
+        return HistoryStore(directory: directory)
     }
 
     /// 某个条目的原图 / 缩略图 / 富文本文件是否还在磁盘上

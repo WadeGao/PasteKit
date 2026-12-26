@@ -41,22 +41,24 @@ final class AppEnvironment {
     private(set) var lastActiveAppBundleID: String?
 
     private init() {
-        let directory = AppPaths.supportDirectory
-        let store: HistoryStore
-        do {
-            store = try HistoryStore(directory: directory)
-        } catch {
-            NSLog("PasteKit 数据库打开失败，回退到临时目录: \(error)")
-            let fallback = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("PasteKit", isDirectory: true)
-            store = try! HistoryStore(directory: fallback)
-        }
+        let store = Self.makeStore()
         self.store = store
         self.monitor = ClipboardMonitor()
         self.model = HistoryModel(store: store)
+    }
 
-        store.prune(limit: Preferences.shared.historyLimit, retentionDays: Preferences.shared.retentionDays)
-        store.collectGarbage()
-        store.compact()
+    /// 数据目录不可用时退回临时目录；数据库本身打不开时 SQLiteDatabase 还会回退到内存库，
+    /// 全程没有 try! 崩溃点。
+    private static func makeStore() -> HistoryStore {
+        let support = AppPaths.supportDirectory
+        do {
+            try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+            return HistoryStore(directory: support)
+        } catch {
+            NSLog("PasteKit 数据目录不可用，回退到临时目录: \(error)")
+            let fallback = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("PasteKit", isDirectory: true)
+            return HistoryStore(directory: fallback)
+        }
     }
 
     // MARK: - 启动
@@ -68,11 +70,20 @@ final class AppEnvironment {
         monitor.onCapture = { [weak self] payload in
             self?.handleCapture(payload)
         }
-        // 隐私配置：黑名单来自设置，暂停状态来自 CapturePolicy
-        monitor.privacyContext = {
-            (Preferences.shared.blockedAppBundleSet, CapturePolicy.shared.isPaused)
+        // 隐私与消毒配置：黑名单/开关来自设置，暂停状态来自 CapturePolicy
+        monitor.configuration = {
+            let prefs = Preferences.shared
+            return CaptureConfiguration(
+                blockedBundleIDs: prefs.blockedAppBundleSet,
+                isPaused: CapturePolicy.shared.isPaused,
+                trackSourceApp: prefs.trackSourceApp,
+                preserveRichText: prefs.preserveRichText,
+                sanitizerRules: prefs.sanitizerRules
+            )
         }
         monitor.start()
+
+        scheduleStartupMaintenance()
 
         CapturePolicy.shared.onPauseChanged = { [weak self] in
             self?.refreshStatusItemAppearance()
@@ -96,13 +107,29 @@ final class AppEnvironment {
         backfillOCRIfNeeded()
     }
 
+    private let imageQueue = DispatchQueue(label: "io.wadegao.pastekit.images", qos: .userInitiated)
+    private let maintenanceQueue = DispatchQueue(label: "io.wadegao.pastekit.maintenance", qos: .utility)
+
     private func handleCapture(_ payload: CapturedPayload) {
-        DebugLog.write("capture kind=\(payload.kind) sanitized=\(payload.isSanitized) body=\(payload.body.prefix(80))")
-        guard let item = store.insert(payload) else { return }
-        rewriteClipboardIfNeeded(payload)
-        if model.isVisible {
-            model.reload()
+        if payload.kind == .image {
+            // 图片指纹、转码、缩略图都要解码大图，整段放到后台串行队列
+            let store = self.store
+            imageQueue.async { [weak self] in
+                let item = store.insertImage(payload)
+                DispatchQueue.main.async {
+                    self?.finishCapture(item, payload: payload)
+                }
+            }
+            return
         }
+        finishCapture(store.insert(payload), payload: payload)
+    }
+
+    private func finishCapture(_ item: ClipboardItem?, payload: CapturedPayload) {
+        guard let item else { return }
+        DebugLog.write("capture kind=\(payload.kind) sanitized=\(payload.isSanitized) body=\(payload.body.prefix(80))")
+        rewriteClipboardIfNeeded(payload)
+        model.applyCaptured(item)
         if Preferences.shared.soundOnCapture {
             NSSound(named: "Tink")?.play()
         }
@@ -110,6 +137,29 @@ final class AppEnvironment {
 
         // 图片条目在后台跑一次 OCR，把文字建进索引
         scheduleOCR(for: item)
+    }
+
+    /// 启动维护（裁剪 / 扫孤儿文件 / 截断 WAL）放到后台，别拖慢启动
+    private func scheduleStartupMaintenance() {
+        runMaintenance(full: true)
+    }
+
+    /// 后台裁剪；`full` 时顺带扫孤儿文件并截断 WAL
+    private func runMaintenance(full: Bool) {
+        let store = self.store
+        let limit = Preferences.shared.historyLimit
+        let days = Preferences.shared.retentionDays
+        maintenanceQueue.async { [weak self] in
+            store.prune(limit: limit, retentionDays: days)
+            if full {
+                store.collectGarbage()
+                store.compact()
+            }
+            DispatchQueue.main.async {
+                guard let self, self.model.isVisible else { return }
+                self.model.reload()
+            }
+        }
     }
 
     // MARK: - OCR
@@ -121,19 +171,24 @@ final class AppEnvironment {
               item.kind == .image,
               item.ocrText == nil,
               let url = store.blobStore.rawImageURL(for: item) else { return }
-        runOCR(itemID: item.id, url: url)
+        recognize(itemID: item.id, url: url)
     }
 
-    private func runOCR(itemID: Int64, url: URL) {
+    /// 后台跑一次 OCR，完成后回主线程清掉进行中标记并回填文字
+    private func recognize(
+        itemID: Int64,
+        url: URL,
+        completion: @escaping @MainActor @Sendable (String?) -> Void = { _ in }
+    ) {
         let store = self.store
-        model.ocrInProgress += 1
+        model.beginOCR(itemID: itemID)
         ocrQueue.async { [weak self] in
             let text = OCREngine.recognizeText(in: url)
             store.setOCRText(text, for: itemID)
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.model.ocrInProgress = max(0, self.model.ocrInProgress - 1)
-                self.model.applyOCRText(text, to: itemID)
+                self.model.finishOCR(itemID: itemID, text: text)
+                completion(text)
             }
         }
     }
@@ -145,37 +200,27 @@ final class AppEnvironment {
             guard let self else { return }
             for item in self.store.imagesMissingOCR(limit: 8) {
                 guard let url = self.store.blobStore.rawImageURL(for: item) else { continue }
-                self.runOCR(itemID: item.id, url: url)
+                self.recognize(itemID: item.id, url: url)
             }
         }
     }
 
     /// 图片条目「提取文字并粘贴」：识别完成后直接写剪贴板并投递 ⌘V
     func recognizeAndPaste(itemID: Int64, url: URL) {
-        let store = self.store
-        model.ocrInProgress += 1
-        ocrQueue.async { [weak self] in
-            let text = OCREngine.recognizeText(in: url)
-            store.setOCRText(text, for: itemID)
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.model.ocrInProgress = max(0, self.model.ocrInProgress - 1)
-                self.model.applyOCRText(text, to: itemID)
-
-                guard let text, !text.isEmpty else {
-                    // 没识别出文字，给一声轻提示，避免用户以为没反应
-                    NSSound.beep()
-                    return
-                }
-                PasteboardWriter.write(text: text)
-                self.monitor.suppressNextChange()
-                if Preferences.shared.pasteAutomatically {
-                    // 面板早就收起了，这里直接把文字投递回原来的应用
-                    PasteboardWriter.deliverToFrontmostApp(
-                        bundleID: self.lastActiveAppBundleID,
-                        delay: 0.08
-                    )
-                }
+        recognize(itemID: itemID, url: url) { [weak self] text in
+            guard let self else { return }
+            guard let text, !text.isEmpty else {
+                // 没识别出文字，给一声轻提示，避免用户以为没反应
+                NSSound.beep()
+                return
+            }
+            guard self.copyToPasteboard(text: text) else { return }
+            if Preferences.shared.pasteAutomatically {
+                // 面板早就收起了，这里直接把文字投递回原来的应用
+                PasteboardWriter.deliverToFrontmostApp(
+                    bundleID: self.lastActiveAppBundleID,
+                    delay: 0.08
+                )
             }
         }
     }
@@ -189,11 +234,33 @@ final class AppEnvironment {
               let raw = payload.rawBody,
               raw != payload.body else { return }
 
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(payload.body, forType: .string)
-        monitor.suppressNextChange()
+        _ = copyToPasteboard(text: payload.body)
         DebugLog.write("rewrote clipboard -> \(payload.body.prefix(80))")
+    }
+
+    // MARK: - 剪贴板写入
+
+    /// 所有写入剪贴板的统一出口：写完立刻屏蔽下一次 changeCount，避免又被自己记一遍
+    @discardableResult
+    func copyToPasteboard(_ item: ClipboardItem, options: PasteboardWriter.Options = .default) -> Bool {
+        suppressIfWritten { PasteboardWriter.write(item, store: store, options: options) }
+    }
+
+    @discardableResult
+    func copyToPasteboard(snippet: Snippet) -> Bool {
+        suppressIfWritten { PasteboardWriter.write(snippet: snippet) }
+    }
+
+    @discardableResult
+    func copyToPasteboard(text: String) -> Bool {
+        suppressIfWritten { PasteboardWriter.write(text: text) }
+    }
+
+    @discardableResult
+    private func suppressIfWritten(_ write: () -> Bool) -> Bool {
+        guard write() else { return false }
+        monitor.suppressNextChange()
+        return true
     }
 
     /// 裁剪最多一分钟做一次，避免每复制一条就扫一遍全表
@@ -203,7 +270,7 @@ final class AppEnvironment {
         let now = Date()
         guard item.kind == .image || now.timeIntervalSince(lastPrune) > 60 else { return }
         lastPrune = now
-        store.prune(limit: Preferences.shared.historyLimit, retentionDays: Preferences.shared.retentionDays)
+        runMaintenance(full: false)
     }
 
     // MARK: - 快捷键
@@ -291,6 +358,17 @@ final class AppEnvironment {
 
     // MARK: - 暂停记录
 
+    func pauseCapture(minutes: Double) {
+        CapturePolicy.shared.pause(minutes: minutes)
+        if model.isVisible { model.reload() }
+    }
+
+    func resumeCapture() {
+        CapturePolicy.shared.resume()
+    }
+
+    // MARK: - 前台应用
+
     /// 记录最近一个非本应用的前台 App，供「屏蔽当前前台应用」使用
     private func trackFrontmostApplications() {
         if let current = NSWorkspace.shared.frontmostApplication {
@@ -315,14 +393,6 @@ final class AppEnvironment {
               let bundle = app.bundleIdentifier,
               bundle != Bundle.main.bundleIdentifier else { return }
         lastActiveAppBundleID = bundle
-    }
-    func pauseCapture(minutes: Double) {
-        CapturePolicy.shared.pause(minutes: minutes)
-        if model.isVisible { model.reload() }
-    }
-
-    func resumeCapture() {
-        CapturePolicy.shared.resume()
     }
 
     @objc private func statusItemClicked(_ sender: Any?) {

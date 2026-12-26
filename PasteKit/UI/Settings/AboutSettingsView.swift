@@ -23,7 +23,7 @@ struct AboutSettingsView: View {
                         HStack(spacing: 8) {
                             Text("PasteKit")
                                 .font(.title3.weight(.semibold))
-                            StatusPill(title: "v1.0", tint: .secondary)
+                            StatusPill(title: AppInfo.versionDisplay, tint: .secondary)
                         }
                         Text("轻量级 macOS 原生剪贴板历史与 URL 消毒工具")
                             .font(.callout)
@@ -46,10 +46,13 @@ struct AboutSettingsView: View {
                 shortcutRow("仅复制不粘贴", keys: ["⌘", "⏎"])
                 shortcutRow("粘贴消毒前的原文", keys: ["⌥", "⏎"])
                 shortcutRow("快速粘贴前 9 条", keys: ["⌘", "1–9"])
+                shortcutRow("新建片段（片段模式）", keys: ["⌘", "N"])
                 shortcutRow("删除选中记录", keys: ["⌫"])
                 shortcutRow("关闭面板", keys: ["⎋"])
             } header: {
                 Text("快捷键一览")
+            } footer: {
+                Text("双击记录可直接粘贴；单击仅选中并在右侧预览。")
             }
 
             Section {

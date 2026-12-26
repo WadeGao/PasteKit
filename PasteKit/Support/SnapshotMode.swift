@@ -14,12 +14,6 @@ enum SnapshotMode {
 
     static var isActive = false
 
-    /// 截图时替代系统材质的一块底色（近似 popover 材质）
-    static var solidBackground: NSColor {
-        let isDark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        return NSColor(srgbHex: isDark ? 0x3A322A : 0xEFE9DF)
-    }
-
     static var outputDirectory: URL?
 
     static var initialSection: SettingsSection = .general
@@ -144,7 +138,7 @@ enum SnapshotMode {
         )
         render(emptyPanel, size: CGSize(width: Metric.panelWidth, height: Metric.panelHeight), name: "panel-empty", in: outputDirectory)
 
-        // 设置窗口：三个页面各来一张
+        // 设置窗口：每个分区各来一张
         for section in SettingsSection.allCases {
             initialSection = section
             initialExpandedRules = section == .builtinRules ? ["amazon"] : []
@@ -168,6 +162,10 @@ enum SnapshotMode {
         let hosting = NSHostingView(rootView: view)
         hosting.appearance = resolved
         hosting.frame = NSRect(origin: .zero, size: size)
+        hosting.layoutSubtreeIfNeeded()
+        // 详情里的高亮、文件探测与图片加载都在 .task 里异步完成，
+        // 离屏截图前让主线程 runloop 跑一小会儿，等它们落地再取像素
+        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
         hosting.layoutSubtreeIfNeeded()
 
         let scale: CGFloat = 2
@@ -196,9 +194,8 @@ enum SnapshotMode {
     private static func makeSampleStore() -> HistoryStore {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("PasteKitSnapshot", isDirectory: true)
         try? FileManager.default.removeItem(at: directory)
-        let store = try! HistoryStore(directory: directory)
+        let store = HistoryStore(directory: directory)
 
-        let now = Date()
         let samples: [(ClipboardKind, String, String?, String, String?, Bool)] = [
             (.link, "https://www.bilibili.com/video/BV1GJ411x7h7?p=1", "https://www.bilibili.com/video/BV1GJ411x7h7?p=1&spm_id_from=333.999&vd_source=abc", "Safari", "com.apple.Safari", true),
             (.text, "明天上午十点，老地方见。", nil, "微信", "com.tencent.xinWeChat", false),
@@ -212,8 +209,8 @@ enum SnapshotMode {
             (.link, "https://sspai.com/post/79042", "https://sspai.com/post/79042?utm_source=wechat&utm_medium=social&utm_campaign=share", "Safari", "com.apple.Safari", true),
         ]
 
-        for (offset, sample) in samples.enumerated() {
-            var payload = CapturedPayload(
+        for sample in samples {
+            store.insert(CapturedPayload(
                 kind: sample.0,
                 body: sample.1,
                 rawBody: sample.2,
@@ -222,15 +219,12 @@ enum SnapshotMode {
                 sourceBundle: sample.4,
                 isSanitized: sample.5,
                 fingerprint: Fingerprint.make(kind: sample.0, body: sample.1, imageData: nil)
-            )
-            payload.body = sample.1
-            _ = store.insert(payload)
-            _ = offset
+            ))
         }
 
         // 一条图片记录（带 OCR 结果，用于展示「图片里的文字」卡片）
         if let imageData = makeSampleImage() {
-            var payload = CapturedPayload(
+            let payload = CapturedPayload(
                 kind: .image,
                 body: "",
                 rawBody: nil,
@@ -240,7 +234,6 @@ enum SnapshotMode {
                 isSanitized: false,
                 fingerprint: Fingerprint.make(kind: .image, body: "", imageData: imageData)
             )
-            payload.imagePNG = imageData
             if let item = store.insert(payload) {
                 store.setOCRText("Q4 营收 ¥1,284,000\n环比 +18.4%\n主要来自订阅收入", for: item.id)
             }
@@ -261,7 +254,6 @@ enum SnapshotMode {
             tags: ["Prompt", "工作"]
         ))
 
-        _ = now
         return store
     }
 
@@ -269,7 +261,7 @@ enum SnapshotMode {
     private static func makeEmptyStore() -> HistoryStore {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("PasteKitSnapshotEmpty", isDirectory: true)
         try? FileManager.default.removeItem(at: directory)
-        return try! HistoryStore(directory: directory)
+        return HistoryStore(directory: directory)
     }
 
     private static func makeSampleImage() -> Data? {

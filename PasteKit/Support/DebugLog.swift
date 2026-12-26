@@ -9,21 +9,33 @@ import Foundation
 
 enum DebugLog {
 
-    static var isEnabled: Bool {
-        ProcessInfo.processInfo.arguments.contains("--debug-log")
-    }
+    /// 启动参数只解析一次；未开启时调用方传进来的消息根本不会构造
+    static let isEnabled: Bool = ProcessInfo.processInfo.arguments.contains("--debug-log")
 
-    private static let url = URL(fileURLWithPath: "/tmp/pastekit-debug.log")
+    private static let lock = NSLock()
+    private static let fileURL: URL = {
+        let directory = AppPaths.logDirectory
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory.appendingPathComponent("pastekit-debug.log")
+    }()
 
-    static func write(_ message: String) {
+    static func write(_ message: @autoclosure () -> String) {
         guard isEnabled else { return }
-        let line = "[\(Date().timeIntervalSince1970)] \(message)\n"
-        if let handle = try? FileHandle(forWritingTo: url) {
-            handle.seekToEndOfFile()
-            handle.write(Data(line.utf8))
-            try? handle.close()
+        let line = "[\(Date().timeIntervalSince1970)] \(message())\n"
+        guard let data = line.data(using: .utf8) else { return }
+
+        lock.lock()
+        defer { lock.unlock() }
+        if let handle = try? FileHandle(forWritingTo: fileURL) {
+            defer { try? handle.close() }
+            do {
+                try handle.seekToEnd()
+                try handle.write(contentsOf: data)
+            } catch {
+                // 调试日志写不进去也不影响主流程
+            }
         } else {
-            try? line.write(to: url, atomically: true, encoding: .utf8)
+            try? data.write(to: fileURL, options: .atomic)
         }
     }
 }

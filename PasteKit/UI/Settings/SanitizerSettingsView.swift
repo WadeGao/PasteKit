@@ -237,9 +237,7 @@ struct SanitizerSettingsView: View {
 
                         if result.changed {
                             Button(copiedFeedback ? "已复制" : "复制结果") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(result.sanitized, forType: .string)
-                                AppEnvironment.shared.monitor.suppressNextChange()
+                                AppEnvironment.shared.copyToPasteboard(text: result.sanitized)
                                 copiedFeedback = true
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                     copiedFeedback = false

@@ -46,8 +46,7 @@ final class ThumbnailLoader: @unchecked Sendable {
             }
         }
         if let image {
-            let cost = Int(image.size.width * image.size.height * 4)
-            cache.setObject(image, forKey: key, cost: cost)
+            store(image, forKey: key)
         }
         return image
     }
@@ -57,9 +56,13 @@ final class ThumbnailLoader: @unchecked Sendable {
         let key = cacheKey(for: url, maxPixel: maxPixel)
         if let cached = cache.object(forKey: key) { return cached }
         guard let image = Self.decode(url: url, maxPixel: maxPixel) else { return nil }
+        store(image, forKey: key)
+        return image
+    }
+
+    private func store(_ image: NSImage, forKey key: NSString) {
         let cost = Int(image.size.width * image.size.height * 4)
         cache.setObject(image, forKey: key, cost: cost)
-        return image
     }
 
     static func pixelDimensions(at url: URL) -> CGSize? {
@@ -132,6 +135,7 @@ struct ImageDetailPreview: View {
 
     @State private var image: NSImage?
     @State private var pixelSize: CGSize?
+    @State private var isMissing = false
 
     private var targetURL: URL? { rawURL ?? fallbackURL }
 
@@ -146,7 +150,7 @@ struct ImageDetailPreview: View {
                         .aspectRatio(contentMode: .fit)
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .padding(10)
-                } else if targetURL == nil {
+                } else if isMissing || targetURL == nil {
                     VStack(spacing: 6) {
                         Image(systemName: "photo.badge.exclamationmark")
                             .font(.title.weight(.light))
@@ -173,18 +177,43 @@ struct ImageDetailPreview: View {
             }
         }
         .task(id: targetURL) {
+            // 切换选中项时先清掉上一条的图与尺寸，避免短暂显示错图
+            image = nil
+            pixelSize = nil
+            isMissing = false
             guard let url = targetURL else {
+                image = nil
+                pixelSize = nil
+                isMissing = true
+                return
+            }
+            // 文件探测与尺寸读取都放到后台，别在切换选中项时卡主线程
+            let exists = await Task.detached(priority: .userInitiated) {
+                FileManager.default.fileExists(atPath: url.path)
+            }.value
+            guard !Task.isCancelled else { return }
+            isMissing = !exists
+            guard exists else {
                 image = nil
                 pixelSize = nil
                 return
             }
-            pixelSize = ThumbnailLoader.pixelDimensions(at: url)
+            let dimensions = await Task.detached(priority: .userInitiated) {
+                ThumbnailLoader.pixelDimensions(at: url)
+            }.value
+            guard !Task.isCancelled else { return }
+            pixelSize = dimensions
             if let cached = ThumbnailLoader.shared.cached(for: url, maxPixel: 900) {
                 image = cached
             } else if SnapshotMode.isActive {
-                image = ThumbnailLoader.shared.loadSynchronously(url, maxPixel: 900)
+                let loaded = ThumbnailLoader.shared.loadSynchronously(url, maxPixel: 900)
+                image = loaded
+                isMissing = loaded == nil
             } else {
-                image = await ThumbnailLoader.shared.load(url, maxPixel: 900)
+                let loaded = await ThumbnailLoader.shared.load(url, maxPixel: 900)
+                guard !Task.isCancelled else { return }
+                image = loaded
+                isMissing = loaded == nil
             }
         }
     }

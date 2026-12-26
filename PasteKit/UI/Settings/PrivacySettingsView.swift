@@ -81,10 +81,17 @@ struct PrivacySettingsView: View {
             } else {
                 ForEach(prefs.blockedAppBundles, id: \.self) { bundle in
                     HStack(spacing: 8) {
-                        Image(systemName: "app.dashed")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 16)
+                        if let icon = AppIconCache.icon(for: bundle) {
+                            Image(nsImage: icon)
+                                .resizable()
+                                .interpolation(.high)
+                                .frame(width: 16, height: 16)
+                        } else {
+                            Image(systemName: "app.dashed")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 16)
+                        }
                         VStack(alignment: .leading, spacing: 1) {
                             Text(Self.displayName(for: bundle))
                                 .font(.callout)

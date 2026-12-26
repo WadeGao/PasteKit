@@ -107,8 +107,14 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
             onActivatePlainText: { [weak self] item in
                 self?.activate(item, copyOnly: false, original: false, plainText: true)
             },
+            onActivateRichText: { [weak self] item in
+                self?.activate(item, copyOnly: false, original: false, preserveFormat: true)
+            },
             onToggleInspector: { [weak self] in
                 self?.toggleInspector()
+            },
+            onCopyText: { text in
+                AppEnvironment.shared.copyToPasteboard(text: text)
             },
             onActivateSnippet: { [weak self] snippet, copyOnly in
                 self?.activate(snippet: snippet, copyOnly: copyOnly)
@@ -426,32 +432,31 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
 
     // MARK: - 执行
 
-    private func activate(_ item: ClipboardItem, copyOnly: Bool, original: Bool, plainText: Bool = false) {
+    private func activate(
+        _ item: ClipboardItem,
+        copyOnly: Bool,
+        original: Bool,
+        plainText: Bool = false,
+        preserveFormat: Bool = false
+    ) {
         // 未显式指定时，按「默认纯文本」偏好决定是否保留格式
-        let preferPlain = plainText || Preferences.shared.pastePlainTextByDefault
+        let preferPlain = plainText || (!preserveFormat && Preferences.shared.pastePlainTextByDefault)
         let options = PasteboardWriter.Options(original: original, plainText: preferPlain)
-        guard PasteboardWriter.write(item, store: store, options: options) else { return }
-        AppEnvironment.shared.monitor.suppressNextChange()
+        guard AppEnvironment.shared.copyToPasteboard(item, options: options) else { return }
         store.touch(id: item.id)
-
-        // 没法自动粘贴时不要把面板收起来：否则用户只看到「什么都没发生」。
-        // 内容已经在剪贴板里，就地说明一句并给一个直达设置的入口。
-        if !copyOnly, Preferences.shared.pasteAutomatically, !AccessibilityService.isTrusted {
-            model.canAutoPaste = false
-            model.showsPastePermissionNotice = true
-            AccessibilityService.requestAccess()
-            return
-        }
-
-        hide()
-        deliverToFrontmostApp(copyOnly: copyOnly)
+        finishActivation(copyOnly: copyOnly)
     }
 
     private func activate(snippet: Snippet, copyOnly: Bool) {
-        guard PasteboardWriter.write(snippet: snippet) else { return }
-        AppEnvironment.shared.monitor.suppressNextChange()
+        guard AppEnvironment.shared.copyToPasteboard(snippet: snippet) else { return }
         model.touchSnippet(snippet)
+        finishActivation(copyOnly: copyOnly)
+    }
 
+    /// 内容已进剪贴板：权限不足时就地提示并保持面板打开，否则收起面板并投递粘贴
+    private func finishActivation(copyOnly: Bool) {
+        // 没法自动粘贴时不要把面板收起来：否则用户只看到「什么都没发生」。
+        // 内容已经在剪贴板里，就地说明一句并给一个直达设置的入口。
         if !copyOnly, Preferences.shared.pasteAutomatically, !AccessibilityService.isTrusted {
             model.canAutoPaste = false
             model.showsPastePermissionNotice = true

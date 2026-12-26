@@ -5,6 +5,9 @@
 //  面板的数据与选择状态。历史常驻内存（默认 600 条，约 100KB），
 //  所以打开面板是零查询、零等待的。
 //
+//  派生列表（筛选 / 搜索 / 标签计数）缓存为存储属性，只在输入变化时重算，
+//  UI body 里反复读取不会触发全量遍历。
+//
 
 import Foundation
 import AppKit
@@ -53,19 +56,43 @@ enum HistoryFilter: Int, CaseIterable, Identifiable {
 @Observable
 final class HistoryModel {
 
-    private(set) var items: [ClipboardItem] = []
-    private(set) var snippets: [Snippet] = []
+    private(set) var items: [ClipboardItem] = [] {
+        didSet { rebuildFiltered() }
+    }
+    private(set) var snippets: [Snippet] = [] {
+        didSet {
+            rebuildTagCounts()
+            rebuildFilteredSnippets()
+        }
+    }
 
-    var query: String = ""
-    var filter: HistoryFilter = .all
+    var query: String = "" {
+        didSet {
+            guard query != oldValue else { return }
+            rebuildFiltered()
+            rebuildFilteredSnippets()
+        }
+    }
+    var filter: HistoryFilter = .all {
+        didSet {
+            guard filter != oldValue else { return }
+            rebuildFiltered()
+        }
+    }
     var selectedID: Int64?
     var selectedSnippetID: Int64?
     /// 片段模式下的标签筛选；nil 表示全部
-    var selectedTag: String?
+    var selectedTag: String? {
+        didSet {
+            guard selectedTag != oldValue else { return }
+            rebuildFilteredSnippets()
+        }
+    }
     var isVisible: Bool = false
 
-    /// 正在后台做 OCR 的条目数，用于面板底部提示
-    var ocrInProgress: Int = 0
+    /// 正在后台做 OCR 的条目，用于面板底部提示与图片卡片的「识别中」状态
+    private(set) var ocrPendingIDs: Set<Int64> = []
+    var ocrInProgress: Int { ocrPendingIDs.count }
 
     /// 是否已获得辅助功能权限（决定 ⏎ 是真粘贴还是只复制到剪贴板）
     var canAutoPaste: Bool = true
@@ -76,6 +103,16 @@ final class HistoryModel {
     /// 数据源
     weak var store: HistoryStore?
 
+    // MARK: - 派生缓存
+
+    private(set) var filtered: [ClipboardItem] = []
+    private(set) var filteredSnippets: [Snippet] = []
+    /// 所有标签及出现次数，按次数降序、同次数按字母序
+    private(set) var tagCounts: [(tag: String, count: Int)] = []
+
+    @ObservationIgnored private var filteredIndexByID: [Int64: Int] = [:]
+    @ObservationIgnored private var filteredSnippetIndexByID: [Int64: Int] = [:]
+
     init(store: HistoryStore?) {
         self.store = store
         reload()
@@ -85,38 +122,61 @@ final class HistoryModel {
 
     var isSnippetsMode: Bool { filter.isSnippets }
 
-    var filtered: [ClipboardItem] {
-        var result = items
-        if let kind = filter.kind {
-            result = result.filter { $0.kind == kind }
-        }
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
-            // 正文、来源应用、OCR 文字都参与匹配
-            result = result.filter { item in
-                item.searchableText.range(of: trimmed, options: .caseInsensitive) != nil
-            }
-        }
-        return result
+    /// 全局标签池：按使用次数排序，供输入联想与重命名合并使用
+    var allTags: [String] { tagCounts.map(\.tag) }
+
+    /// 标签是否已在标签池里（忽略大小写）
+    func existingTag(matching name: String) -> String? {
+        let key = Snippet.cleanTag(name).lowercased()
+        guard !key.isEmpty else { return nil }
+        return allTags.first { $0.lowercased() == key }
     }
 
-    var filteredSnippets: [Snippet] {
-        var result = snippets
-        if let selectedTag {
-            result = result.filter { $0.hasTag(selectedTag) }
-        }
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return result }
-        return result.filter { snippet in
-            snippet.title.range(of: trimmed, options: .caseInsensitive) != nil
-                || snippet.body.range(of: trimmed, options: .caseInsensitive) != nil
-                || snippet.group.range(of: trimmed, options: .caseInsensitive) != nil
-                || snippet.tags.contains { $0.range(of: trimmed, options: .caseInsensitive) != nil }
-        }
+    var selectedItem: ClipboardItem? {
+        guard let selectedID, let index = filteredIndexByID[selectedID] else { return nil }
+        return filtered[index]
     }
 
-    /// 所有标签及出现次数，按次数降序、同次数按字母序
-    var tagCounts: [(tag: String, count: Int)] {
+    var selectedSnippet: Snippet? {
+        guard let selectedSnippetID, let index = filteredSnippetIndexByID[selectedSnippetID] else { return nil }
+        return filteredSnippets[index]
+    }
+
+    private func rebuildFiltered() {
+        let kind = filter.kind
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        var result: [ClipboardItem] = []
+        result.reserveCapacity(items.count)
+        var indexByID: [Int64: Int] = [:]
+        for item in items {
+            if let kind, item.kind != kind { continue }
+            if !needle.isEmpty, !item.matches(needle) { continue }
+            indexByID[item.id] = result.count
+            result.append(item)
+        }
+        filtered = result
+        filteredIndexByID = indexByID
+    }
+
+    private func rebuildFilteredSnippets() {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let result = snippets.filter { snippet in
+            if let selectedTag, !snippet.hasTag(selectedTag) { return false }
+            guard !needle.isEmpty else { return true }
+            return snippet.title.range(of: needle, options: .caseInsensitive) != nil
+                || snippet.body.range(of: needle, options: .caseInsensitive) != nil
+                || snippet.group.range(of: needle, options: .caseInsensitive) != nil
+                || snippet.tags.contains { $0.range(of: needle, options: .caseInsensitive) != nil }
+        }
+        filteredSnippets = result
+        var indexByID: [Int64: Int] = [:]
+        for (index, snippet) in result.enumerated() {
+            indexByID[snippet.id] = index
+        }
+        filteredSnippetIndexByID = indexByID
+    }
+
+    private func rebuildTagCounts() {
         var counts: [String: (display: String, count: Int)] = [:]
         for snippet in snippets {
             for tag in snippet.normalizedTags {
@@ -129,7 +189,7 @@ final class HistoryModel {
                 }
             }
         }
-        return counts.values
+        tagCounts = counts.values
             .map { (tag: $0.display, count: $0.count) }
             .sorted { lhs, rhs in
                 lhs.count == rhs.count
@@ -138,34 +198,15 @@ final class HistoryModel {
             }
     }
 
-    /// 全局标签池：按使用次数排序，供输入联想与重命名合并使用
-    var allTags: [String] { tagCounts.map(\.tag) }
-
-    /// 标签是否已在标签池里（忽略大小写）
-    func existingTag(matching name: String) -> String? {
-        let key = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "#", with: "")
-            .trimmingCharacters(in: .whitespaces)
-            .lowercased()
-        guard !key.isEmpty else { return nil }
-        return allTags.first { $0.lowercased() == key }
-    }
-
-    var selectedItem: ClipboardItem? {
-        guard let selectedID else { return nil }
-        return filtered.first { $0.id == selectedID }
-    }
-
-    var selectedSnippet: Snippet? {
-        guard let selectedSnippetID else { return nil }
-        return filteredSnippets.first { $0.id == selectedSnippetID }
-    }
-
     // MARK: - 数据
+
+    private var itemLimit: Int {
+        max(200, Preferences.shared.historyLimit)
+    }
 
     func reload() {
         guard let store else { return }
-        items = store.recent(limit: max(200, Preferences.shared.historyLimit))
+        items = store.recent(limit: itemLimit)
         snippets = store.snippets()
     }
 
@@ -193,7 +234,7 @@ final class HistoryModel {
         if isSnippetsMode {
             let list = filteredSnippets
             guard !list.isEmpty else { selectedSnippetID = nil; return }
-            guard let current = list.firstIndex(where: { $0.id == selectedSnippetID }) else {
+            guard let current = selectedSnippetID.flatMap({ filteredSnippetIndexByID[$0] }) else {
                 selectedSnippetID = list.first?.id
                 return
             }
@@ -204,7 +245,7 @@ final class HistoryModel {
 
         let list = filtered
         guard !list.isEmpty else { selectedID = nil; return }
-        guard let current = list.firstIndex(where: { $0.id == selectedID }) else {
+        guard let current = selectedID.flatMap({ filteredIndexByID[$0] }) else {
             selectedID = list.first?.id
             return
         }
@@ -236,26 +277,42 @@ final class HistoryModel {
 
     func delete(_ item: ClipboardItem) {
         guard let store else { return }
-        let index = filtered.firstIndex { $0.id == item.id }
+        let index = filteredIndexByID[item.id]
         store.delete(id: item.id)
-        reload()
+        items.removeAll { $0.id == item.id }
         // 删完后把选择落到相邻一条
         let list = filtered
-        if list.isEmpty {
-            selectedID = nil
-        } else if let index {
-            let next = min(index, list.count - 1)
-            selectedID = list[next].id
-        } else {
-            selectedID = list.first?.id
-        }
+        selectedID = Self.nextIndex(afterRemoving: index, count: list.count).map { list[$0].id }
+    }
+
+    /// 删除后该选哪一项：落在被删位置的下一条，越界则落到末尾
+    private static func nextIndex(afterRemoving index: Int?, count: Int) -> Int? {
+        guard count > 0 else { return nil }
+        guard let index else { return 0 }
+        return min(index, count - 1)
     }
 
     func togglePin(_ item: ClipboardItem) {
         guard let store else { return }
-        store.setPinned(item.id, pinned: !item.isPinned)
-        reload()
+        let pinned = !item.isPinned
+        store.setPinned(item.id, pinned: pinned)
+        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+        var next = items
+        next[index].isPinned = pinned
+        items = Self.sortedForDisplay(next)
         selectedID = item.id
+    }
+
+    private static func sortedForDisplay(_ items: [ClipboardItem]) -> [ClipboardItem] {
+        items.enumerated()
+            .sorted { lhs, rhs in
+                if lhs.element.isPinned != rhs.element.isPinned { return lhs.element.isPinned }
+                if lhs.element.updatedAt != rhs.element.updatedAt {
+                    return lhs.element.updatedAt > rhs.element.updatedAt
+                }
+                return lhs.offset < rhs.offset
+            }
+            .map(\.element)
     }
 
     func clearAll(keepPinned: Bool) {
@@ -263,6 +320,22 @@ final class HistoryModel {
         store.deleteAll(keepPinned: keepPinned)
         reload()
         selectedID = filtered.first?.id
+    }
+
+    /// 新捕获的条目增量更新内存：重复项顶到前面，新项插到未置顶区最前。
+    func applyCaptured(_ item: ClipboardItem) {
+        var next = items.filter { $0.id != item.id }
+        if item.isPinned {
+            next.insert(item, at: 0)
+        } else {
+            let insertIndex = next.firstIndex { !$0.isPinned } ?? next.count
+            next.insert(item, at: insertIndex)
+        }
+        let limit = itemLimit
+        if next.count > limit {
+            next = Array(next.prefix(limit))
+        }
+        items = next
     }
 
     // MARK: - 片段
@@ -294,17 +367,11 @@ final class HistoryModel {
 
     func deleteSnippet(_ snippet: Snippet) {
         guard let store else { return }
-        let index = filteredSnippets.firstIndex { $0.id == snippet.id }
+        let index = filteredSnippetIndexByID[snippet.id]
         store.deleteSnippet(id: snippet.id)
-        reloadSnippets()
+        snippets.removeAll { $0.id == snippet.id }
         let list = filteredSnippets
-        if list.isEmpty {
-            selectedSnippetID = nil
-        } else if let index {
-            selectedSnippetID = list[min(index, list.count - 1)].id
-        } else {
-            selectedSnippetID = list.first?.id
-        }
+        selectedSnippetID = Self.nextIndex(afterRemoving: index, count: list.count).map { list[$0].id }
     }
 
     func touchSnippet(_ snippet: Snippet) {
@@ -316,10 +383,7 @@ final class HistoryModel {
     @discardableResult
     func renameTag(_ tag: String, to newName: String) -> Int {
         guard let store else { return 0 }
-        let target = newName
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "#", with: "")
-            .trimmingCharacters(in: .whitespaces)
+        let target = Snippet.cleanTag(newName)
         guard !target.isEmpty, target != tag else { return 0 }
 
         let affected = store.renameTag(tag, to: target)
@@ -340,6 +404,16 @@ final class HistoryModel {
     }
 
     // MARK: - OCR
+
+    func beginOCR(itemID: Int64) {
+        ocrPendingIDs.insert(itemID)
+    }
+
+    /// OCR 结束后清掉进行中标记，并把文字回填到内存里的条目。
+    func finishOCR(itemID: Int64, text: String?) {
+        ocrPendingIDs.remove(itemID)
+        applyOCRText(text, to: itemID)
+    }
 
     /// OCR 完成后把文字回填到内存里的条目，并刷新当前搜索结果。
     func applyOCRText(_ text: String?, to itemID: Int64) {

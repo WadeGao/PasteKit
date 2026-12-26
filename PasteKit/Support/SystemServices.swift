@@ -16,6 +16,15 @@ enum AppPaths {
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
         return base.appendingPathComponent("PasteKit", isDirectory: true)
     }
+
+    /// 调试日志目录：~/Library/Logs/PasteKit
+    static var logDirectory: URL {
+        let base = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library")
+        return base
+            .appendingPathComponent("Logs", isDirectory: true)
+            .appendingPathComponent("PasteKit", isDirectory: true)
+    }
 }
 
 enum AccessibilityService {

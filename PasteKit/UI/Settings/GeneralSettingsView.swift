@@ -14,6 +14,7 @@ struct GeneralSettingsView: View {
     @State private var accessibilityTrusted = AccessibilityService.isTrusted
     @State private var confirmClear = false
     @State private var hotkeyError: String?
+    @State private var cacheBytes: Int?
 
     var body: some View {
         Form {
@@ -89,6 +90,12 @@ struct GeneralSettingsView: View {
             }
 
             Section {
+                LabeledContent("本地缓存占用") {
+                    Text(cacheBytesText)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+
                 Picker("最多保留条数", selection: $prefs.historyLimit) {
                     Text("100 条").tag(100)
                     Text("300 条").tag(300)
@@ -125,6 +132,12 @@ struct GeneralSettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             accessibilityTrusted = AccessibilityService.isTrusted
         }
+        .task {
+            let blobStore = AppEnvironment.shared.store.blobStore
+            cacheBytes = await Task.detached(priority: .utility) {
+                blobStore.totalBytes
+            }.value
+        }
         .confirmationDialog("确定要清空全部非置顶历史记录吗？", isPresented: $confirmClear) {
             Button("清空", role: .destructive) {
                 AppEnvironment.shared.model.clearAll(keepPinned: true)
@@ -133,5 +146,10 @@ struct GeneralSettingsView: View {
         } message: {
             Text("置顶的记录会被保留。")
         }
+    }
+
+    private var cacheBytesText: String {
+        guard let cacheBytes else { return "计算中…" }
+        return ByteCountFormatter.string(fromByteCount: Int64(cacheBytes), countStyle: .file)
     }
 }

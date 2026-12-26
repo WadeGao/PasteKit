@@ -12,6 +12,8 @@
 import AppKit
 import Foundation
 import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
 
 enum PasteboardWriter {
 
@@ -26,15 +28,23 @@ enum PasteboardWriter {
 
     /// 写回剪贴板。
     @discardableResult
-    static func write(_ item: ClipboardItem, store: HistoryStore, options: Options = .default) -> Bool {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-
+    static func write(
+        _ item: ClipboardItem,
+        store: HistoryStore,
+        options: Options = .default,
+        pasteboard: NSPasteboard = .general
+    ) -> Bool {
         switch item.kind {
         case .text, .link:
             // 列表里存的可能是截断后的预览，粘贴时读完整正文
-            let text = (options.original ? item.rawBody : nil) ?? store.fullBody(id: item.id) ?? item.body
+            let text: String
+            if options.original, let raw = item.rawBody {
+                text = raw
+            } else {
+                text = store.fullBody(id: item.id) ?? item.body
+            }
             guard !text.isEmpty else { return false }
+            pasteboard.clearContents()
 
             // 先声明富文本类型，再写纯文本：富文本应用会优先取到格式，
             // 纯文本目标仍然拿得到 .string。
@@ -60,20 +70,21 @@ enum PasteboardWriter {
                 DebugLog.write("paste: 读取图片失败 \(url.lastPathComponent): \(error)")
                 return false
             }
-            pasteboard.setData(data, forType: .png)
-            if let image = NSImage(data: data) {
-                pasteboard.setData(image.tiffRepresentation, forType: .tiff)
-            }
+            // TIFF 是未压缩大图，5K 截图能有几十 MB；交给 pasteboard 按需来取，
+            // 别在按 ⏎ 的瞬间同步转码把主线程卡住。
+            pasteboard.clearContents()
+            return pasteboard.writeObjects([makeImagePasteboardItem(pngData: data)])
 
         case .file:
             let urls = item.fileURLs.filter { FileManager.default.fileExists(atPath: $0.path) }
             guard !urls.isEmpty else { return false }
+            pasteboard.clearContents()
             if options.plainText {
                 // 纯文本模式下写路径，粘到终端 / 输入框里正好可用
                 let paths = urls.map(\.path).joined(separator: "\n")
                 pasteboard.setString(paths, forType: .string)
             } else {
-                pasteboard.writeObjects(urls as [NSURL])
+                return pasteboard.writeObjects(urls as [NSURL])
             }
         }
 
@@ -83,11 +94,7 @@ enum PasteboardWriter {
     /// 片段总是纯文本，直接写字符串。
     @discardableResult
     static func write(snippet: Snippet) -> Bool {
-        guard !snippet.body.isEmpty else { return false }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(snippet.body, forType: .string)
-        return true
+        write(text: snippet.body)
     }
 
     @discardableResult
@@ -151,6 +158,56 @@ enum PasteboardWriter {
         } else {
             down.post(tap: .cghidEventTap)
             up.post(tap: .cghidEventTap)
+        }
+    }
+
+    /// 构造按需提供数据的剪贴板项（PNG 直接给，TIFF 等目标应用要了再转）
+    static func makeImagePasteboardItem(pngData: Data) -> NSPasteboardItem {
+        let item = NSPasteboardItem()
+        item.setDataProvider(ImagePasteboardProvider(pngData: pngData), forTypes: [.png, .tiff])
+        return item
+    }
+
+    /// 把 PNG 转成 TIFF。只在目标应用明确索取 TIFF 时才调用。
+    static func tiffData(fromPNG pngData: Data) -> Data? {
+        guard let source = CGImageSourceCreateWithData(pngData as CFData, nil),
+              CGImageSourceGetCount(source) > 0 else { return nil }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            output,
+            UTType.tiff.identifier as CFString,
+            1,
+            nil
+        ) else { return nil }
+        CGImageDestinationAddImageFromSource(destination, source, 0, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return output as Data
+    }
+}
+
+/// 按需向剪贴板提供图片数据：PNG 直接给，TIFF 等目标应用要了再转。
+private final class ImagePasteboardProvider: NSObject, NSPasteboardItemDataProvider {
+
+    private let pngData: Data
+
+    init(pngData: Data) {
+        self.pngData = pngData
+    }
+
+    func pasteboard(
+        _ pasteboard: NSPasteboard?,
+        item: NSPasteboardItem,
+        provideDataForType type: NSPasteboard.PasteboardType
+    ) {
+        switch type {
+        case .png:
+            item.setData(pngData, forType: .png)
+        case .tiff:
+            if let tiff = PasteboardWriter.tiffData(fromPNG: pngData) {
+                item.setData(tiff, forType: .tiff)
+            }
+        default:
+            break
         }
     }
 }

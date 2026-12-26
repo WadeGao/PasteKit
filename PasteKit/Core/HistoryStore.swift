@@ -10,35 +10,52 @@ import CryptoKit
 import CoreGraphics
 import ImageIO
 
-/// 所有可变状态都由 `lock`（或 `SQLiteDatabase` 自己的锁）保护，可以在后台队列访问。
+/// 所有可变状态都由 `lock` 保护，可以在后台队列访问。
 final class HistoryStore: @unchecked Sendable {
 
     let database: SQLiteDatabase
     let blobStore: BlobStore
     let directory: URL
 
-    /// 供同模块的扩展（片段等）共用同一把锁
-    let lock = NSRecursiveLock()
+    /// 与 SQLiteDatabase 共用同一把递归锁（历史原因两处都加锁，现在只保留这一把）
+    var lock: NSRecursiveLock { database.lock }
 
-    private var insertStatement: SQLiteStatement?
-    private var touchStatement: SQLiteStatement?
-    private var fingerprintStatement: SQLiteStatement?
+    /// 预编译语句缓存。所有访问都在持有 `lock` 时进行，复用同一条语句。
+    private var statementCache: [String: SQLiteStatement] = [:]
 
-    init(directory: URL) throws {
+    /// 正在写盘、尚未入库的 blob 文件名及引用计数。GC 扫描时把它们也算作已引用。
+    private var pendingBlobNames: [String: Int] = [:]
+    /// 每次删除 blob 时递增；写盘期间发现它变了就重写一次，避免刚写的文件被删掉。
+    private var blobEpoch: UInt64 = 0
+
+    init(directory: URL) {
         self.directory = directory
-        let fm = FileManager.default
-        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        } catch {
+            DebugLog.write("store: 创建数据目录失败 \(directory.path): \(error)")
+        }
         self.blobStore = BlobStore(root: directory)
-        self.database = try SQLiteDatabase(path: directory.appendingPathComponent("history.sqlite").path)
-        try Self.migrate(database)
+        self.database = SQLiteDatabase(path: directory.appendingPathComponent("history.sqlite").path)
+        do {
+            try Self.migrate(database)
+        } catch {
+            NSLog("PasteKit 初始化数据库失败: \(error)")
+        }
     }
 
     deinit {
         // 先释放缓存的预编译语句，否则 database 关闭时 sqlite3_close 会报
         // "unable to close due to unfinalized statements"
-        insertStatement = nil
-        touchStatement = nil
-        fingerprintStatement = nil
+        statementCache.removeAll()
+    }
+
+    /// 取出（或预编译并缓存）固定 SQL 的语句。调用方必须持有 `lock`，使用前先 `reset()`。
+    func statement(_ sql: String) throws -> SQLiteStatement {
+        if let cached = statementCache[sql] { return cached }
+        let stmt = try database.prepare(sql)
+        statementCache[sql] = stmt
+        return stmt
     }
 
     // MARK: - 建表与迁移
@@ -111,42 +128,133 @@ final class HistoryStore: @unchecked Sendable {
 
     @discardableResult
     func insert(_ payload: CapturedPayload) -> ClipboardItem? {
-        lock.lock(); defer { lock.unlock() }
-
-        var imageFile: String?
-        var thumbFile: String?
-        var byteSize = payload.body.utf8.count
-
-        if let data = payload.imagePNG {
-            guard let stored = blobStore.storeImage(data: data, fingerprint: payload.fingerprint) else { return nil }
-            imageFile = stored.file
-            thumbFile = stored.thumb
-            byteSize = stored.byteSize
+        var payload = payload
+        if payload.fingerprint.isEmpty, let data = payload.imagePNG {
+            payload.fingerprint = Fingerprint.make(kind: .image, body: "", imageData: data)
         }
+        return insertResolved(payload, imageSource: nil)
+    }
 
-        var richFile: String?
-        if let richData = payload.richData, let richKind = payload.richType {
-            richFile = blobStore.storeRichText(data: richData, fingerprint: payload.fingerprint, kind: richKind)
-        }
+    /// 图片专用入口（在后台队列调用）：一次打开 CGImageSource，算指纹、查重、落盘共用。
+    @discardableResult
+    func insertImage(_ payload: CapturedPayload) -> ClipboardItem? {
+        guard let data = payload.imagePNG,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(source) > 0 else { return nil }
+        var payload = payload
+        payload.fingerprint = Fingerprint.make(kind: .image, body: "", imageSource: source, fallbackData: data)
+        return insertResolved(payload, imageSource: source)
+    }
 
+    private func insertResolved(_ payload: CapturedPayload, imageSource: CGImageSource?) -> ClipboardItem? {
         let now = Date()
-        if let existing = item(matchingFingerprint: payload.fingerprint) {
-            // 重复复制同一份内容：不新增行，把旧条目顶到最前面，
-            // 同时刷新来源应用与时间，否则列表里会显示成「原来那次复制」。
-            do {
-                try bumpDuplicate(
-                    id: existing.id,
-                    date: now,
-                    sourceApp: payload.sourceApp,
-                    sourceBundle: payload.sourceBundle
-                )
-            } catch {
-                NSLog("PasteKit 更新重复条目失败: \(error)")
-            }
-            return item(id: existing.id) ?? existing
+        let richKind = payload.richData != nil ? payload.richType : nil
+        let hasBlobs = payload.imagePNG != nil || richKind != nil
+
+        if !hasBlobs {
+            lock.lock(); defer { lock.unlock() }
+            if let existing = duplicateResult(for: payload, now: now) { return existing }
+            return insertRowLocked(payload, blobs: StoredBlobs(), byteSize: payload.body.utf8.count, now: now)
         }
 
-        let blobs = StoredBlobs(imageFile: imageFile, thumbFile: thumbFile, richFile: richFile)
+        let names = blobStore.blobNames(fingerprint: payload.fingerprint, richKind: richKind)
+        // 大图解码与写盘不持数据库锁，避免阻塞主线程的列表读取
+        for _ in 0..<3 {
+            lock.lock()
+            if let existing = duplicateResult(for: payload, now: now) {
+                lock.unlock()
+                return existing
+            }
+            let epoch = blobEpoch
+            reserveBlobNames(names)
+            lock.unlock()
+
+            var stored: BlobStore.StoredImage?
+            if let data = payload.imagePNG {
+                if let imageSource {
+                    stored = blobStore.storeImage(source: imageSource, originalData: data, fingerprint: payload.fingerprint)
+                } else {
+                    stored = blobStore.storeImage(data: data, fingerprint: payload.fingerprint)
+                }
+                guard stored != nil else {
+                    lock.lock()
+                    releaseBlobNames(names)
+                    lock.unlock()
+                    return nil
+                }
+            }
+            var richFile: String?
+            if let richData = payload.richData, let richKind {
+                richFile = blobStore.storeRichText(data: richData, fingerprint: payload.fingerprint, kind: richKind)
+            }
+
+            lock.lock()
+            releaseBlobNames(names)
+            if blobEpoch != epoch {
+                // 写盘期间有删除操作（清空 / 裁剪 / 单条删除），重写一次以免文件被清掉
+                lock.unlock()
+                continue
+            }
+            if let existing = duplicateResult(for: payload, now: now) {
+                lock.unlock()
+                return existing
+            }
+            let blobs = StoredBlobs(imageFile: stored?.file, thumbFile: stored?.thumb, richFile: richFile)
+            let byteSize = stored?.byteSize ?? payload.body.utf8.count
+            let item = insertRowLocked(payload, blobs: blobs, byteSize: byteSize, now: now)
+            lock.unlock()
+            return item
+        }
+        return nil
+    }
+
+    /// 写盘前登记待写文件名；引用计数支持同一指纹的并发写入。调用方必须已持有 `lock`。
+    private func reserveBlobNames(_ names: Set<String>) {
+        for name in names {
+            pendingBlobNames[name, default: 0] += 1
+        }
+    }
+
+    private func releaseBlobNames(_ names: Set<String>) {
+        for name in names {
+            guard let count = pendingBlobNames[name] else { continue }
+            if count <= 1 {
+                pendingBlobNames.removeValue(forKey: name)
+            } else {
+                pendingBlobNames[name] = count - 1
+            }
+        }
+    }
+
+    /// 查重并在命中时顶置。调用方必须已持有 `lock`。
+    private func duplicateResult(for payload: CapturedPayload, now: Date) -> ClipboardItem? {
+        guard let existing = item(matchingFingerprint: payload.fingerprint) else { return nil }
+        do {
+            try bumpDuplicate(id: existing.id, date: now, sourceApp: payload.sourceApp, sourceBundle: payload.sourceBundle)
+        } catch {
+            NSLog("PasteKit 更新重复条目失败: \(error)")
+        }
+        var updated = existing
+        updated.updatedAt = now
+        updated.useCount += 1
+        if let sourceApp = payload.sourceApp { updated.sourceApp = sourceApp }
+        if let sourceBundle = payload.sourceBundle { updated.sourceBundle = sourceBundle }
+        return updated
+    }
+
+    private struct StoredBlobs {
+        var imageFile: String? = nil
+        var thumbFile: String? = nil
+        var richFile: String? = nil
+    }
+
+    /// 插入新行。调用方必须已持有 `lock`。
+    private func insertRowLocked(
+        _ payload: CapturedPayload,
+        blobs: StoredBlobs,
+        byteSize: Int,
+        now: Date
+    ) -> ClipboardItem? {
         do {
             let stmt = try preparedInsert()
             bindInsert(stmt, payload: payload, blobs: blobs, byteSize: byteSize, now: now)
@@ -156,12 +264,6 @@ final class HistoryStore: @unchecked Sendable {
             NSLog("PasteKit 写入失败: \(error)")
             return nil
         }
-    }
-
-    private struct StoredBlobs {
-        var imageFile: String?
-        var thumbFile: String?
-        var richFile: String?
     }
 
     private func bindInsert(
@@ -174,11 +276,11 @@ final class HistoryStore: @unchecked Sendable {
         stmt.reset()
         stmt.bind(1, payload.kind.rawValue)
         stmt.bind(2, payload.body)
-        if let raw = payload.rawBody { stmt.bind(3, raw) } else { stmt.bindNull(3) }
-        if let imageFile = blobs.imageFile { stmt.bind(4, imageFile) } else { stmt.bindNull(4) }
-        if let thumbFile = blobs.thumbFile { stmt.bind(5, thumbFile) } else { stmt.bindNull(5) }
-        if let app = payload.sourceApp { stmt.bind(6, app) } else { stmt.bindNull(6) }
-        if let bundle = payload.sourceBundle { stmt.bind(7, bundle) } else { stmt.bindNull(7) }
+        stmt.bind(3, payload.rawBody)
+        stmt.bind(4, blobs.imageFile)
+        stmt.bind(5, blobs.thumbFile)
+        stmt.bind(6, payload.sourceApp)
+        stmt.bind(7, payload.sourceBundle)
         stmt.bind(8, now.timeIntervalSince1970)
         stmt.bind(9, now.timeIntervalSince1970)
         stmt.bind(10, Int64(0))
@@ -186,8 +288,8 @@ final class HistoryStore: @unchecked Sendable {
         stmt.bind(12, byteSize)
         stmt.bind(13, payload.isSanitized ? 1 : 0)
         stmt.bind(14, payload.fingerprint)
-        if let richFile = blobs.richFile { stmt.bind(15, richFile) } else { stmt.bindNull(15) }
-        if let richType = payload.richType { stmt.bind(16, richType.rawValue) } else { stmt.bindNull(16) }
+        stmt.bind(15, blobs.richFile)
+        stmt.bind(16, payload.richType?.rawValue)
     }
 
     private func makeItem(
@@ -219,20 +321,14 @@ final class HistoryStore: @unchecked Sendable {
     }
 
     private func preparedInsert() throws -> SQLiteStatement {
-        if let insertStatement { return insertStatement }
-        let stmt = try database.prepare("""
+        try statement("""
         INSERT INTO items (kind, body, raw_body, image_file, thumb_file, source_app, source_bundle, created_at, updated_at, pinned, use_count, byte_size, sanitized, fingerprint, rich_file, rich_type)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """)
-        insertStatement = stmt
-        return stmt
     }
 
     private func touch(id: Int64, date: Date) throws {
-        if touchStatement == nil {
-            touchStatement = try database.prepare("UPDATE items SET updated_at = ?, use_count = use_count + 1 WHERE id = ?;")
-        }
-        guard let stmt = touchStatement else { return }
+        let stmt = try statement("UPDATE items SET updated_at = ?, use_count = use_count + 1 WHERE id = ?;")
         stmt.reset()
         stmt.bind(1, date.timeIntervalSince1970)
         stmt.bind(2, id)
@@ -241,25 +337,23 @@ final class HistoryStore: @unchecked Sendable {
 
     /// 重复复制：顶到最前面并刷新来源应用（内容相同就不新增行）
     private func bumpDuplicate(id: Int64, date: Date, sourceApp: String?, sourceBundle: String?) throws {
-        let stmt = try database.prepare("""
+        let stmt = try statement("""
         UPDATE items SET updated_at = ?, use_count = use_count + 1,
             source_app = coalesce(?, source_app),
             source_bundle = coalesce(?, source_bundle)
         WHERE id = ?;
         """)
+        stmt.reset()
         stmt.bind(1, date.timeIntervalSince1970)
-        if let sourceApp { stmt.bind(2, sourceApp) } else { stmt.bindNull(2) }
-        if let sourceBundle { stmt.bind(3, sourceBundle) } else { stmt.bindNull(3) }
+        stmt.bind(2, sourceApp)
+        stmt.bind(3, sourceBundle)
         stmt.bind(4, id)
         try stmt.step()
     }
 
     private func item(matchingFingerprint fingerprint: String) -> ClipboardItem? {
         do {
-            if fingerprintStatement == nil {
-                fingerprintStatement = try database.prepare("SELECT \(Self.columns) FROM items WHERE fingerprint = ? LIMIT 1;")
-            }
-            guard let stmt = fingerprintStatement else { return nil }
+            let stmt = try statement("SELECT \(Self.columns) FROM items WHERE fingerprint = ? LIMIT 1;")
             stmt.reset()
             stmt.bind(1, fingerprint)
             if try stmt.step() { return Self.decode(stmt) }
@@ -275,15 +369,14 @@ final class HistoryStore: @unchecked Sendable {
     /// 真正粘贴时再用 fullBody(id:) 把完整内容读回来。
     private static let previewLength = 8192
 
-    private static var columns: String {
-        "id, kind, substr(body, 1, \(previewLength)) AS body, raw_body, image_file, thumb_file, source_app, source_bundle, created_at, updated_at, pinned, use_count, byte_size, sanitized, fingerprint, ocr_text, rich_file, rich_type"
-    }
+    private static let columns = "id, kind, substr(body, 1, \(previewLength)) AS body, raw_body, image_file, thumb_file, source_app, source_bundle, created_at, updated_at, pinned, use_count, byte_size, sanitized, fingerprint, ocr_text, rich_file, rich_type"
 
     /// 完整正文（列表里拿到的是预览片段）
     func fullBody(id: Int64) -> String? {
         lock.lock(); defer { lock.unlock() }
         do {
-            let stmt = try database.prepare("SELECT body FROM items WHERE id = ? LIMIT 1;")
+            let stmt = try statement("SELECT body FROM items WHERE id = ? LIMIT 1;")
+            stmt.reset()
             stmt.bind(1, id)
             if try stmt.step() { return stmt.text(0) }
         } catch {
@@ -294,14 +387,15 @@ final class HistoryStore: @unchecked Sendable {
 
     /// 是否被截断成了预览
     func isTruncated(_ item: ClipboardItem) -> Bool {
-        item.byteSize > Self.previewLength && (item.kind == .text || item.kind == .link)
+        item.byteSize > Self.previewLength && item.isTextLike
     }
 
     func recent(limit: Int = 200) -> [ClipboardItem] {
         lock.lock(); defer { lock.unlock() }
         var result: [ClipboardItem] = []
         do {
-            let stmt = try database.prepare("SELECT \(Self.columns) FROM items ORDER BY pinned DESC, updated_at DESC LIMIT ?;")
+            let stmt = try statement("SELECT \(Self.columns) FROM items ORDER BY pinned DESC, updated_at DESC LIMIT ?;")
+            stmt.reset()
             stmt.bind(1, limit)
             while try stmt.step() { result.append(Self.decode(stmt)) }
         } catch {
@@ -325,7 +419,8 @@ final class HistoryStore: @unchecked Sendable {
             }
             if kind != nil { sql += " AND kind = ?" }
             sql += " ORDER BY pinned DESC, updated_at DESC LIMIT ?;"
-            let stmt = try database.prepare(sql)
+            let stmt = try statement(sql)
+            stmt.reset()
             var index: Int32 = 1
             if !trimmed.isEmpty {
                 for _ in 0..<3 {
@@ -348,7 +443,8 @@ final class HistoryStore: @unchecked Sendable {
     func item(id: Int64) -> ClipboardItem? {
         lock.lock(); defer { lock.unlock() }
         do {
-            let stmt = try database.prepare("SELECT \(Self.columns) FROM items WHERE id = ? LIMIT 1;")
+            let stmt = try statement("SELECT \(Self.columns) FROM items WHERE id = ? LIMIT 1;")
+            stmt.reset()
             stmt.bind(1, id)
             if try stmt.step() { return Self.decode(stmt) }
         } catch {
@@ -364,14 +460,11 @@ final class HistoryStore: @unchecked Sendable {
     func count(kind: ClipboardKind?) -> Int {
         lock.lock(); defer { lock.unlock() }
         do {
-            if let kind {
-                let stmt = try database.prepare("SELECT COUNT(*) FROM items WHERE kind = ?;")
-                stmt.bind(1, kind.rawValue)
-                if try stmt.step() { return stmt.int(0) }
-            } else {
-                let stmt = try database.prepare("SELECT COUNT(*) FROM items;")
-                if try stmt.step() { return stmt.int(0) }
-            }
+            let sql = kind == nil ? "SELECT COUNT(*) FROM items;" : "SELECT COUNT(*) FROM items WHERE kind = ?;"
+            let stmt = try statement(sql)
+            stmt.reset()
+            if let kind { stmt.bind(1, kind.rawValue) }
+            if try stmt.step() { return stmt.int(0) }
         } catch { }
         return 0
     }
@@ -382,8 +475,9 @@ final class HistoryStore: @unchecked Sendable {
     func setOCRText(_ text: String?, for id: Int64) {
         lock.lock(); defer { lock.unlock() }
         do {
-            let stmt = try database.prepare("UPDATE items SET ocr_text = ? WHERE id = ?;")
-            if let text, !text.isEmpty { stmt.bind(1, text) } else { stmt.bindNull(1) }
+            let stmt = try statement("UPDATE items SET ocr_text = ? WHERE id = ?;")
+            stmt.reset()
+            stmt.bind(1, text?.isEmpty == false ? text : nil)
             stmt.bind(2, id)
             try stmt.step()
         } catch {
@@ -396,11 +490,12 @@ final class HistoryStore: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         var result: [ClipboardItem] = []
         do {
-            let stmt = try database.prepare("""
+            let stmt = try statement("""
             SELECT \(Self.columns) FROM items
             WHERE kind = \(ClipboardKind.image.rawValue) AND ocr_text IS NULL
             ORDER BY updated_at DESC LIMIT ?;
             """)
+            stmt.reset()
             stmt.bind(1, limit)
             while try stmt.step() { result.append(Self.decode(stmt)) }
         } catch {
@@ -423,7 +518,8 @@ final class HistoryStore: @unchecked Sendable {
     func setPinned(_ id: Int64, pinned: Bool) {
         lock.lock(); defer { lock.unlock() }
         do {
-            let stmt = try database.prepare("UPDATE items SET pinned = ? WHERE id = ?;")
+            let stmt = try statement("UPDATE items SET pinned = ? WHERE id = ?;")
+            stmt.reset()
             stmt.bind(1, pinned ? 1 : 0)
             stmt.bind(2, id)
             try stmt.step()
@@ -434,9 +530,15 @@ final class HistoryStore: @unchecked Sendable {
 
     func delete(id: Int64) {
         lock.lock(); defer { lock.unlock() }
-        if let item = item(id: id) { blobStore.removeBlobs(for: item) }
+        if let item = item(id: id) {
+            if item.imageFile != nil || item.thumbFile != nil || item.richFile != nil {
+                blobEpoch &+= 1
+            }
+            blobStore.removeBlobs(for: item)
+        }
         do {
-            let stmt = try database.prepare("DELETE FROM items WHERE id = ?;")
+            let stmt = try statement("DELETE FROM items WHERE id = ?;")
+            stmt.reset()
             stmt.bind(1, id)
             try stmt.step()
         } catch {
@@ -446,10 +548,11 @@ final class HistoryStore: @unchecked Sendable {
 
     func deleteAll(keepPinned: Bool) {
         lock.lock(); defer { lock.unlock() }
+        blobEpoch &+= 1
         do {
             if keepPinned {
                 // 先记下要删的条目引用了哪些文件，删完行再清理磁盘
-                let names = blobNames(matching: "pinned = 0")
+                let names = blobNames(sql: "SELECT image_file, thumb_file, rich_file FROM items WHERE pinned = 0;")
                 try database.execute("DELETE FROM items WHERE pinned = 0;")
                 blobStore.removeBlobs(named: names)
             } else {
@@ -473,41 +576,63 @@ final class HistoryStore: @unchecked Sendable {
             if limit > 0 {
                 let overflow = """
                 pinned = 0 AND id NOT IN (
-                    SELECT id FROM items WHERE pinned = 0 ORDER BY updated_at DESC LIMIT \(limit)
+                    SELECT id FROM items WHERE pinned = 0 ORDER BY updated_at DESC LIMIT ?
                 )
                 """
-                removed.formUnion(blobNames(matching: overflow))
-                try database.execute("DELETE FROM items WHERE \(overflow);")
+                try deleteRows(matching: overflow, bind: { $0.bind(1, limit) }, removed: &removed)
             }
             if retentionDays > 0 {
                 let cutoff = Date().addingTimeInterval(-Double(retentionDays) * 86_400).timeIntervalSince1970
-                let expired = "pinned = 0 AND updated_at < \(cutoff)"
-                removed.formUnion(blobNames(matching: expired))
-                let stmt = try database.prepare("DELETE FROM items WHERE \(expired);")
-                try stmt.step()
+                try deleteRows(matching: "pinned = 0 AND updated_at < ?", bind: { $0.bind(1, cutoff) }, removed: &removed)
             }
         } catch {
             NSLog("PasteKit 裁剪失败: \(error)")
         }
-        blobStore.removeBlobs(named: removed)
-        // 删过大块内容后顺手截断 WAL，别让 -wal 文件一直占着地方
-        if !removed.isEmpty { database.checkpoint() }
+        if !removed.isEmpty {
+            blobEpoch &+= 1
+            blobStore.removeBlobs(named: removed)
+            // 删过大块内容后顺手截断 WAL，别让 -wal 文件一直占着地方
+            database.checkpoint()
+        }
+    }
+
+    /// 先收集要删条目引用的文件，再删行。调用方必须已持有 `lock`。
+    private func deleteRows(
+        matching predicate: String,
+        bind: (SQLiteStatement) -> Void,
+        removed: inout Set<String>
+    ) throws {
+        removed.formUnion(blobNames(
+            sql: "SELECT image_file, thumb_file, rich_file FROM items WHERE \(predicate);",
+            bind: bind
+        ))
+        let stmt = try statement("DELETE FROM items WHERE \(predicate);")
+        stmt.reset()
+        bind(stmt)
+        try stmt.step()
     }
 
     /// 满足条件的条目引用了哪些磁盘文件
-    private func blobNames(matching whereClause: String) -> Set<String> {
+    private func blobNames(sql: String, bind: (SQLiteStatement) -> Void = { _ in }) -> Set<String> {
         var names = Set<String>()
         do {
-            let stmt = try database.prepare("SELECT image_file, thumb_file, rich_file FROM items WHERE \(whereClause);")
-            while try stmt.step() {
-                if let file = stmt.text(0) { names.insert(file) }
-                if let thumb = stmt.text(1) { names.insert(thumb) }
-                if let rich = stmt.text(2) { names.insert(rich) }
-            }
+            let stmt = try statement(sql)
+            stmt.reset()
+            bind(stmt)
+            try Self.collectBlobNames(from: stmt, into: &names)
         } catch {
             NSLog("PasteKit 查询待删文件失败: \(error)")
         }
         return names
+    }
+
+    /// 把结果行的前三个文件列收集进集合
+    private static func collectBlobNames(from stmt: SQLiteStatement, into names: inout Set<String>) throws {
+        while try stmt.step() {
+            for column: Int32 in 0..<3 {
+                if let name = stmt.text(column) { names.insert(name) }
+            }
+        }
     }
 
     /// 清理没有被数据库引用的图片文件
@@ -515,13 +640,12 @@ final class HistoryStore: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         var referenced = Set<String>()
         do {
-            let stmt = try database.prepare("SELECT image_file, thumb_file, rich_file FROM items;")
-            while try stmt.step() {
-                if let file = stmt.text(0) { referenced.insert(file) }
-                if let thumb = stmt.text(1) { referenced.insert(thumb) }
-                if let rich = stmt.text(2) { referenced.insert(rich) }
-            }
+            let stmt = try statement("SELECT image_file, thumb_file, rich_file FROM items;")
+            stmt.reset()
+            try Self.collectBlobNames(from: stmt, into: &referenced)
         } catch { return }
+        // 正在写盘、还没入库的文件不能被当成孤儿删掉
+        referenced.formUnion(pendingBlobNames.keys)
         blobStore.collectGarbage(referenced: referenced)
     }
 
@@ -562,23 +686,35 @@ final class HistoryStore: @unchecked Sendable {
 enum Fingerprint {
 
     static func make(kind: ClipboardKind, body: String, imageData: Data?) -> String {
-        var hasher = SHA256()
-        hasher.update(data: Data([UInt8(kind.rawValue)]))
-        if let imageData {
+        guard let imageData else {
+            return hash(kind: kind, payload: Data(body.utf8))
+        }
+        let source = CGImageSourceCreateWithData(imageData as CFData, nil)
+        return make(kind: kind, body: body, imageSource: source, fallbackData: imageData)
+    }
+
+    /// 复用已经打开的 CGImageSource，避免为算指纹再解析一次图片容器。
+    /// 解码失败时退回原始数据哈希，保证和按 Data 计算的结果一致。
+    static func make(kind: ClipboardKind, body: String, imageSource: CGImageSource?, fallbackData: Data? = nil) -> String {
+        if let imageSource, let pixels = normalizedPixels(from: imageSource) {
             // 图片按像素算指纹。同一张图经不同 App 复制时容器字节常常不一样
             // （PNG 重新编码、TIFF 带不同的元数据），按字节比就会变成两条记录。
-            hasher.update(data: normalizedPixels(from: imageData) ?? imageData)
-        } else {
-            hasher.update(data: Data(body.utf8))
+            return hash(kind: kind, payload: pixels)
         }
+        return hash(kind: kind, payload: fallbackData ?? Data(body.utf8))
+    }
+
+    private static func hash(kind: ClipboardKind, payload: Data) -> String {
+        var hasher = SHA256()
+        hasher.update(data: Data([UInt8(kind.rawValue)]))
+        hasher.update(data: payload)
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     /// 缩到固定小图后取出 RGBA 字节：尺寸归一、抗锯齿也一致，
     /// 于是「同一张图」无论用什么格式复制过来都会得到同一串字节。
-    private static func normalizedPixels(from data: Data, side: Int = 64) -> Data? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = ImageDownsampling.thumbnail(from: source, maxPixel: CGFloat(side)) else { return nil }
+    private static func normalizedPixels(from source: CGImageSource, side: Int = 64) -> Data? {
+        guard let image = ImageDownsampling.thumbnail(from: source, maxPixel: CGFloat(side)) else { return nil }
 
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in

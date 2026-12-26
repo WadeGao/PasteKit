@@ -119,27 +119,18 @@ struct ClipboardItem: Identifiable, Sendable, Equatable {
 
 extension ClipboardItem {
 
-    /// 列表里显示的一行文字：压平换行、收敛空白
-    var singleLineText: String {
-        guard kind != .image else { return "图片" }
-        let flattened = body
-            .replacingOccurrences(of: "\r\n", with: " ")
-            .replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: "\t", with: " ")
-        var result = ""
-        var lastWasSpace = false
-        for ch in flattened {
-            let isSpace = ch == " "
-            if isSpace && lastWasSpace { continue }
-            result.append(ch)
-            lastWasSpace = isSpace
-        }
-        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// 文本与链接都按纯文本内容处理（粘贴、富文本、截断预览）
+    var isTextLike: Bool {
+        kind == .text || kind == .link
     }
 
     /// 首行文本（压平空白）。多行内容只取第一行，更像人在看一叠便签。
     var firstLineText: String {
         guard kind != .image else { return "图片" }
+        return firstNonEmptyLine
+    }
+
+    private var firstNonEmptyLine: String {
         for line in body.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if !trimmed.isEmpty { return trimmed }
@@ -166,7 +157,7 @@ extension ClipboardItem {
             guard let url = URL(string: body), let host = url.host else { return firstLineText }
             return Self.strippedHost(host) + Self.shortPath(url)
         case .text:
-            return firstLineText
+            return firstNonEmptyLine
         }
     }
 
@@ -246,12 +237,15 @@ extension ClipboardItem {
         richFile != nil && richType != nil
     }
 
-    /// 参与搜索的全部文本（正文 + 来源应用 + OCR）
-    var searchableText: String {
-        var parts = [body]
-        if let sourceApp, !sourceApp.isEmpty { parts.append(sourceApp) }
-        if let ocrText, !ocrText.isEmpty { parts.append(ocrText) }
-        return parts.joined(separator: "\n")
+    /// 搜索匹配：正文、来源应用、OCR 文字分别检查，
+    /// 避免每次筛选都拼接一条 8KB 的搜索串。
+    func matches(_ needle: String) -> Bool {
+        if body.range(of: needle, options: .caseInsensitive) != nil { return true }
+        if let sourceApp, !sourceApp.isEmpty,
+           sourceApp.range(of: needle, options: .caseInsensitive) != nil { return true }
+        if let ocrText, !ocrText.isEmpty,
+           ocrText.range(of: needle, options: .caseInsensitive) != nil { return true }
+        return false
     }
 }
 
@@ -272,9 +266,10 @@ enum RelativeTime {
     private static let secondsPerMinute: TimeInterval = 60
 
     static func string(from date: Date) -> String {
-        let delta = Date().timeIntervalSince(date)
+        let now = Date()
+        let delta = now.timeIntervalSince(date)
         if delta < justNowSeconds { return "刚刚" }
         if delta < oneHourSeconds { return "\(Int(delta / secondsPerMinute)) 分钟前" }
-        return formatter.localizedString(for: date, relativeTo: Date())
+        return formatter.localizedString(for: date, relativeTo: now)
     }
 }

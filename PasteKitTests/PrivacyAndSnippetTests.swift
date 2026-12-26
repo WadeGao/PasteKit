@@ -121,7 +121,7 @@ struct SnippetStoreTests {
     private func makeStore() throws -> HistoryStore {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("PasteKitSnippet-\(UUID().uuidString)", isDirectory: true)
-        return try HistoryStore(directory: directory)
+        return HistoryStore(directory: directory)
     }
 
     @Test("新建后能读回，id 会被回填")
@@ -199,10 +199,10 @@ struct SnippetStoreTests {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("PasteKitSnippet-\(UUID().uuidString)", isDirectory: true)
         do {
-            let store = try HistoryStore(directory: directory)
+            let store = HistoryStore(directory: directory)
             _ = store.saveSnippet(Snippet(title: "持久", body: "内容", group: "组"))
         }
-        let reopened = try HistoryStore(directory: directory)
+        let reopened = HistoryStore(directory: directory)
         #expect(reopened.snippets().first?.title == "持久")
     }
 }
@@ -213,7 +213,7 @@ struct SnippetTagTests {
     private func makeStore() throws -> HistoryStore {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("PasteKitTag-\(UUID().uuidString)", isDirectory: true)
-        return try HistoryStore(directory: directory)
+        return HistoryStore(directory: directory)
     }
 
     @Test("标签写入后能读回")
@@ -477,7 +477,7 @@ struct OCRIndexTests {
     private func makeStore() throws -> HistoryStore {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("PasteKitOCR-\(UUID().uuidString)", isDirectory: true)
-        return try HistoryStore(directory: directory)
+        return HistoryStore(directory: directory)
     }
 
     @Test("写入 OCR 文字后，搜索能命中图片条目")
@@ -560,7 +560,7 @@ struct RichTextTests {
     func roundTrip() throws {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("PasteKitRich-\(UUID().uuidString)", isDirectory: true)
-        let store = try HistoryStore(directory: directory)
+        let store = HistoryStore(directory: directory)
 
         let attributed = NSAttributedString(
             string: "加粗文本",
@@ -589,7 +589,7 @@ struct RichTextTests {
     func deleteRemovesRichFile() throws {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("PasteKitRich-\(UUID().uuidString)", isDirectory: true)
-        let store = try HistoryStore(directory: directory)
+        let store = HistoryStore(directory: directory)
 
         let payload = CapturedPayload(
             kind: .text, body: "abc", rawBody: nil, imagePNG: nil,

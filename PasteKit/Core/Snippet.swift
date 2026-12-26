@@ -56,16 +56,21 @@ extension Snippet {
     /// 去掉空白、去重、保持输入顺序的标签列表
     var normalizedTags: [String] { Self.normalize(tags: tags) }
 
+    /// 清理单个标签：去首尾空白、去 # 前缀、再收一次空白。
+    /// 输入、联想、重命名、合并、查询都走这一套规则，避免各处抄一遍。
+    static func cleanTag(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "#", with: "")
+            .trimmingCharacters(in: .whitespaces)
+    }
+
     /// 规范化任意标签列表：去空白、去 # 前缀、忽略大小写去重。
     /// 重命名 / 删除标签时也要走同一套规则，否则会漏掉带空格的旧数据。
     static func normalize(tags: [String]) -> [String] {
         var seen = Set<String>()
         var result: [String] = []
         for raw in tags {
-            let tag = raw
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .replacingOccurrences(of: "#", with: "")
-                .trimmingCharacters(in: .whitespaces)
+            let tag = cleanTag(raw)
             guard !tag.isEmpty else { continue }
             let key = tag.lowercased()
             if seen.insert(key).inserted { result.append(tag) }
@@ -75,7 +80,8 @@ extension Snippet {
 
     func hasTag(_ tag: String) -> Bool {
         let key = tag.lowercased()
-        return normalizedTags.contains { $0.lowercased() == key }
+        guard !key.isEmpty else { return false }
+        return tags.contains { Self.cleanTag($0).lowercased() == key }
     }
 
     /// 列表主标题：优先用用户起的名字，否则取正文首行

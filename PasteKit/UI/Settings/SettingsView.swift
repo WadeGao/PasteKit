@@ -87,7 +87,7 @@ struct SettingsView: View {
             HStack(spacing: 5) {
                 Image(systemName: "lock.shield")
                     .font(.caption)
-                Text("v1.0 · 完全离线")
+                Text("\(AppInfo.versionDisplay) · 完全离线")
                     .font(.caption)
                 Spacer(minLength: 0)
             }

@@ -15,9 +15,12 @@ final class SearchFieldReference {
 
 struct PanelSearchField: NSViewRepresentable {
 
+    nonisolated static let historyPlaceholder = "搜索历史记录、来源应用或域名…"
+    nonisolated static let snippetPlaceholder = "搜索片段标题、正文或标签…"
+
     @Binding var text: String
     let reference: SearchFieldReference
-    var placeholder: String = "搜索历史记录、来源应用或域名…"
+    var placeholder: String = PanelSearchField.historyPlaceholder
 
     private static let fontSize: CGFloat = 13.5
 
@@ -33,13 +36,7 @@ struct PanelSearchField: NSViewRepresentable {
         field.cell?.wraps = false
         field.cell?.isScrollable = true
         field.delegate = context.coordinator
-        field.placeholderAttributedString = NSAttributedString(
-            string: placeholder,
-            attributes: [
-                .foregroundColor: NSColor.placeholderTextColor,
-                .font: NSFont.systemFont(ofSize: Self.fontSize, weight: .regular),
-            ]
-        )
+        field.placeholderAttributedString = Self.attributedPlaceholder(placeholder)
         field.stringValue = text
         reference.field = field
         return field
@@ -49,7 +46,20 @@ struct PanelSearchField: NSViewRepresentable {
         if field.stringValue != text {
             field.stringValue = text
         }
+        if field.placeholderAttributedString?.string != placeholder {
+            field.placeholderAttributedString = Self.attributedPlaceholder(placeholder)
+        }
         reference.field = field
+    }
+
+    private static func attributedPlaceholder(_ string: String) -> NSAttributedString {
+        NSAttributedString(
+            string: string,
+            attributes: [
+                .foregroundColor: NSColor.placeholderTextColor,
+                .font: NSFont.systemFont(ofSize: fontSize, weight: .regular),
+            ]
+        )
     }
 
     func makeCoordinator() -> Coordinator {

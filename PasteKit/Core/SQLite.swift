@@ -29,23 +29,46 @@ enum SQLiteError: Error, CustomStringConvertible {
 final class SQLiteDatabase {
 
     private var handle: OpaquePointer?
-    private let lock = NSRecursiveLock()
+    /// 全库唯一一把递归锁：HistoryStore 与 SQLiteDatabase 共用它，
+    /// SQLite 连接用 NOMUTEX 打开，不再叠加内部互斥锁。
+    let lock = NSRecursiveLock()
 
-    init(path: String) throws {
+    /// 打开数据库。路径不可用时回退到内存库，保证调用方不需要处理崩溃或可选值。
+    init(path: String) {
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX
+        if let db = Self.open(path: path, flags: flags) {
+            handle = db
+            configure(db)
+        } else if let memory = Self.open(path: ":memory:", flags: flags) {
+            handle = memory
+            NSLog("PasteKit 数据库打开失败，回退到内存数据库: \(path)")
+            configure(memory)
+        } else {
+            NSLog("PasteKit 无法打开数据库（含内存回退）: \(path)")
+        }
+    }
+
+    private static func open(path: String, flags: Int32) -> OpaquePointer? {
         var db: OpaquePointer?
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
         let status = sqlite3_open_v2(path, &db, flags, nil)
         guard status == SQLITE_OK, let db else {
-            let message = db.map { String(cString: sqlite3_errmsg($0)) } ?? "code \(status)"
             if let db { sqlite3_close(db) }
-            throw SQLiteError.open(message)
+            NSLog("PasteKit 打开数据库失败 \(path): code \(status)")
+            return nil
         }
-        handle = db
+        return db
+    }
+
+    private func configure(_ db: OpaquePointer) {
         sqlite3_busy_timeout(db, 2000)
-        try execute("PRAGMA journal_mode = WAL;")
-        try execute("PRAGMA synchronous = NORMAL;")
-        try execute("PRAGMA temp_store = MEMORY;")
-        try execute("PRAGMA cache_size = -2000;")
+        do {
+            try execute("PRAGMA journal_mode = WAL;")
+            try execute("PRAGMA synchronous = NORMAL;")
+            try execute("PRAGMA temp_store = MEMORY;")
+            try execute("PRAGMA cache_size = -2000;")
+        } catch {
+            DebugLog.write("sqlite: 初始化 PRAGMA 失败: \(error)")
+        }
     }
 
     deinit {
@@ -138,8 +161,12 @@ final class SQLiteStatement {
         sqlite3_finalize(stmt)
     }
 
-    func bind(_ index: Int32, _ value: String) {
-        sqlite3_bind_text(stmt, index, value, -1, sqliteTransient)
+    func bind(_ index: Int32, _ value: String?) {
+        if let value {
+            sqlite3_bind_text(stmt, index, value, -1, sqliteTransient)
+        } else {
+            sqlite3_bind_null(stmt, index)
+        }
     }
 
     func bind(_ index: Int32, _ value: Int64) {
@@ -152,10 +179,6 @@ final class SQLiteStatement {
 
     func bind(_ index: Int32, _ value: Double) {
         sqlite3_bind_double(stmt, index, value)
-    }
-
-    func bindNull(_ index: Int32) {
-        sqlite3_bind_null(stmt, index)
     }
 
     /// 推进一行；还有数据返回 true，执行完毕返回 false。

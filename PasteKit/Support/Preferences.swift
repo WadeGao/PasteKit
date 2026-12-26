@@ -14,7 +14,7 @@ final class Preferences {
 
     static let shared = Preferences()
 
-    private let store = UserDefaults.standard
+    private let store: UserDefaults
 
     // MARK: - 常规
 
@@ -62,10 +62,14 @@ final class Preferences {
 
     /// 被屏蔽的来源应用 bundle id。来自这些 App 的复制不会被记录。
     var blockedAppBundles: [String] {
-        didSet { store.set(blockedAppBundles, forKey: Key.blockedAppBundles) }
+        didSet {
+            store.set(blockedAppBundles, forKey: Key.blockedAppBundles)
+            blockedAppBundleSet = Set(blockedAppBundles)
+        }
     }
 
-    var blockedAppBundleSet: Set<String> { Set(blockedAppBundles) }
+    /// 捕获热路径直接读这份 Set，避免每次复制都重建
+    private(set) var blockedAppBundleSet: Set<String> = []
 
     func blockApp(bundleID: String) {
         guard !bundleID.isEmpty, !blockedAppBundles.contains(bundleID) else { return }
@@ -95,7 +99,10 @@ final class Preferences {
 
     /// 总开关
     var sanitizeLinks: Bool {
-        didSet { store.set(sanitizeLinks, forKey: Key.sanitizeLinks) }
+        didSet {
+            store.set(sanitizeLinks, forKey: Key.sanitizeLinks)
+            rebuildSanitizerRules()
+        }
     }
 
     /// 复制链接时直接改写系统剪贴板：不经过面板的 ⌘V 也会是干净链接
@@ -104,20 +111,32 @@ final class Preferences {
     }
 
     var sanitizeBuiltinRules: Bool {
-        didSet { store.set(sanitizeBuiltinRules, forKey: Key.sanitizeBuiltin) }
+        didSet {
+            store.set(sanitizeBuiltinRules, forKey: Key.sanitizeBuiltin)
+            rebuildSanitizerRules()
+        }
     }
 
     var sanitizeUnwrapRedirects: Bool {
-        didSet { store.set(sanitizeUnwrapRedirects, forKey: Key.sanitizeRedirects) }
+        didSet {
+            store.set(sanitizeUnwrapRedirects, forKey: Key.sanitizeRedirects)
+            rebuildSanitizerRules()
+        }
     }
 
     var sanitizeFragment: Bool {
-        didSet { store.set(sanitizeFragment, forKey: Key.sanitizeFragment) }
+        didSet {
+            store.set(sanitizeFragment, forKey: Key.sanitizeFragment)
+            rebuildSanitizerRules()
+        }
     }
 
     /// 被单独关掉的内置分组（站点 id / "global" / "redirects"）
     var disabledBuiltinSites: [String] {
-        didSet { store.set(disabledBuiltinSites, forKey: Key.disabledBuiltinSites) }
+        didSet {
+            store.set(disabledBuiltinSites, forKey: Key.disabledBuiltinSites)
+            rebuildSanitizerRules()
+        }
     }
 
     func isBuiltinScopeEnabled(_ scopeID: String) -> Bool {
@@ -134,7 +153,10 @@ final class Preferences {
 
     /// 用户自定义规则
     var userRules: [UserRule] {
-        didSet { Self.saveRules(userRules, to: store) }
+        didSet {
+            Self.saveRules(userRules, to: store)
+            rebuildSanitizerRules()
+        }
     }
 
     private static func saveRules(_ rules: [UserRule], to defaults: UserDefaults) {
@@ -148,9 +170,11 @@ final class Preferences {
         return rules
     }
 
-    /// 供消毒引擎使用的规则快照
-    var sanitizerRules: SanitizerRules {
-        SanitizerRules(
+    /// 供消毒引擎使用的规则快照。缓存起来，捕获与预览热路径不重复构建。
+    private(set) var sanitizerRules: SanitizerRules = .default
+
+    private func rebuildSanitizerRules() {
+        sanitizerRules = SanitizerRules(
             enabled: sanitizeLinks,
             userRules: userRules,
             builtinEnabled: sanitizeBuiltinRules,
@@ -162,8 +186,9 @@ final class Preferences {
 
     // MARK: - Init
 
-    private init() {
-        let d = UserDefaults.standard
+    init(store: UserDefaults = .standard) {
+        self.store = store
+        let d = store
         hotKey = KeyCombo.load(key: Key.hotKey, from: d) ?? .default
         launchAtLogin = d.object(forKey: Key.launchAtLogin) as? Bool ?? false
         pasteAutomatically = d.object(forKey: Key.pasteAutomatically) as? Bool ?? true
@@ -183,6 +208,9 @@ final class Preferences {
         sanitizeFragment = d.object(forKey: Key.sanitizeFragment) as? Bool ?? true
         userRules = Self.loadRules(from: d)
         disabledBuiltinSites = d.stringArray(forKey: Key.disabledBuiltinSites) ?? []
+        // 属性观察器在 init 里不会触发，派生缓存手动初始化一次
+        blockedAppBundleSet = Set(blockedAppBundles)
+        rebuildSanitizerRules()
     }
 
     private enum Key {

@@ -6,7 +6,7 @@
 import Foundation
 
 /// URL 消毒的规则集合。
-struct SanitizerRules: Sendable, Equatable {
+struct SanitizerRules: Sendable, Equatable, Hashable {
     /// 总开关。关闭时 `URLSanitizer.sanitize` 仍会解析 URL，但返回 changed = false 的原样结果。
     var enabled: Bool
     /// 用户自定义规则

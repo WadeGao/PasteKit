@@ -172,7 +172,7 @@ struct TagEditor: View {
         selected: [String],
         limit: Int = 5
     ) -> [String] {
-        let key = clean(query).lowercased()
+        let key = Snippet.cleanTag(query).lowercased()
         guard !key.isEmpty else { return [] }
         let taken = Set(selected.map { $0.lowercased() })
         let available = pool.filter { !taken.contains($0.lowercased()) }
@@ -270,7 +270,7 @@ struct TagEditor: View {
 
         var merged = tags
         for piece in pieces {
-            let tag = Self.clean(piece)
+            let tag = Snippet.cleanTag(piece)
             guard !tag.isEmpty else { continue }
             if !merged.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
                 merged.append(tag)
@@ -283,12 +283,5 @@ struct TagEditor: View {
 
     private func remove(_ tag: String) {
         tags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
-    }
-
-    nonisolated private static func clean(_ raw: String) -> String {
-        raw
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "#", with: "")
-            .trimmingCharacters(in: .whitespaces)
     }
 }

@@ -11,7 +11,7 @@
 import AppKit
 import Foundation
 
-struct CapturedPayload {
+struct CapturedPayload: Sendable {
     var kind: ClipboardKind
     var body: String
     var rawBody: String?
@@ -25,17 +25,36 @@ struct CapturedPayload {
     var richType: RichTextKind? = nil
 }
 
+/// 捕获时需要的全部配置快照。由 AppEnvironment 注入，
+/// 让监控器不直接依赖 Preferences / CapturePolicy 单例。
+struct CaptureConfiguration: Sendable {
+    var blockedBundleIDs: Set<String> = []
+    var isPaused: Bool = false
+    var trackSourceApp: Bool = true
+    var preserveRichText: Bool = true
+    var sanitizerRules: SanitizerRules = .default
+}
+
 @MainActor
 final class ClipboardMonitor {
 
     /// 剪贴板变化回调，始终在主线程
     var onCapture: ((CapturedPayload) -> Void)?
 
-    /// 提供当前的隐私配置（黑名单、暂停状态）。由 AppEnvironment 注入，
-    /// 让监控器不直接依赖 Preferences 单例。
-    var privacyContext: () -> (blockedBundleIDs: Set<String>, isPaused: Bool) = { ([], false) }
+    /// 提供当前的隐私与消毒配置。由 AppEnvironment 注入。
+    var configuration: () -> CaptureConfiguration = { CaptureConfiguration() }
 
-    private let maxTextBytes = 512_000
+    private static let maxTextBytes = 512_000
+    /// 图片数据上限 64MB：足够容纳 5K 截图的 TIFF，又不至于让一次复制拖垮内存
+    nonisolated static let maxImageBytes = 64 * 1024 * 1024
+    /// 富文本原文上限 1MB，避免把大段 HTML 复制一份进磁盘
+    private static let maxRichTextBytes = 1_048_576
+
+    /// 剪贴板里的图片是否可以进入处理管线
+    nonisolated static func acceptsImage(data: Data) -> Bool {
+        !data.isEmpty && data.count <= maxImageBytes
+    }
+
     /// 轮询间隔：350ms 足够及时，空闲时也只是一次属性读取
     private static let pollInterval: TimeInterval = 0.35
     private static let pollTolerance: TimeInterval = 0.12
@@ -89,26 +108,26 @@ final class ClipboardMonitor {
 
     private func capture(from pasteboard: NSPasteboard) -> CapturedPayload? {
         let types = (pasteboard.types ?? []).map(\.rawValue)
+        let configuration = configuration()
 
         // 隐私判定：任何时候都要先问一次，暂停模式下连读都不读
-        let context = privacyContext()
         let source = frontmostApp()
         if let reason = PasteboardPrivacy.ignoreReason(
             types: types,
             sourceBundleID: source?.bundle,
-            blockedBundleIDs: context.blockedBundleIDs,
-            isPaused: context.isPaused
+            blockedBundleIDs: configuration.blockedBundleIDs,
+            isPaused: configuration.isPaused
         ) {
             DebugLog.write("ignore capture: \(reason.label)")
             return nil
         }
 
-        let recordedSource = Preferences.shared.trackSourceApp ? source : nil
+        let recordedSource = configuration.trackSourceApp ? source : nil
 
         if let payload = captureFile(from: pasteboard, types: types, source: recordedSource) {
             return payload
         }
-        if let payload = captureText(from: pasteboard, source: recordedSource) {
+        if let payload = captureText(from: pasteboard, source: recordedSource, configuration: configuration) {
             return payload
         }
         return captureImage(from: pasteboard, source: recordedSource)
@@ -137,13 +156,19 @@ final class ClipboardMonitor {
 
     private func captureText(
         from pasteboard: NSPasteboard,
-        source: (name: String, bundle: String?)?
+        source: (name: String, bundle: String?)?,
+        configuration: CaptureConfiguration
     ) -> CapturedPayload? {
         guard let text = pasteboard.string(forType: .string),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        guard text.utf8.count <= maxTextBytes else { return nil }
-        let rich = richText(from: pasteboard)
-        return makeTextPayload(text, source: source, rich: rich)
+        guard text.utf8.count <= Self.maxTextBytes else { return nil }
+        let rich = richText(from: pasteboard, enabled: configuration.preserveRichText)
+        return makeTextPayload(
+            text,
+            source: source,
+            rich: rich,
+            rules: configuration.sanitizerRules
+        )
     }
 
     private func captureImage(
@@ -151,6 +176,10 @@ final class ClipboardMonitor {
         source: (name: String, bundle: String?)?
     ) -> CapturedPayload? {
         guard let data = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff) else { return nil }
+        guard Self.acceptsImage(data: data) else {
+            DebugLog.write("ignore capture: 图片过大 \(data.count) 字节")
+            return nil
+        }
         return CapturedPayload(
             kind: .image,
             body: "",
@@ -159,16 +188,14 @@ final class ClipboardMonitor {
             sourceApp: source?.name,
             sourceBundle: source?.bundle,
             isSanitized: false,
-            fingerprint: Fingerprint.make(kind: .image, body: "", imageData: data)
+            // 指纹要解码图片，交给后台队列算，别卡主线程
+            fingerprint: ""
         )
     }
 
-    /// 富文本原文上限 1MB，避免把大段 HTML 复制一份进磁盘
-    private static let maxRichTextBytes = 1_048_576
-
     /// 抓取富文本原文。RTF 优先（体积小、粘贴还原度高），其次 HTML。
-    private func richText(from pasteboard: NSPasteboard) -> (data: Data, kind: RichTextKind)? {
-        guard Preferences.shared.preserveRichText else { return nil }
+    private func richText(from pasteboard: NSPasteboard, enabled: Bool) -> (data: Data, kind: RichTextKind)? {
+        guard enabled else { return nil }
         if let rtf = pasteboard.data(forType: .rtf), rtf.count <= Self.maxRichTextBytes {
             return (rtf, .rtf)
         }
@@ -181,9 +208,9 @@ final class ClipboardMonitor {
     private func makeTextPayload(
         _ text: String,
         source: (name: String, bundle: String?)?,
-        rich: (data: Data, kind: RichTextKind)?
+        rich: (data: Data, kind: RichTextKind)?,
+        rules: SanitizerRules
     ) -> CapturedPayload {
-        let rules = Preferences.shared.sanitizerRules
         var kind = ClipboardKind.text
         var body = text
         var rawBody: String?

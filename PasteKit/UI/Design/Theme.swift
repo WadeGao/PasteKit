@@ -11,27 +11,6 @@ import AppKit
 
 // MARK: - 颜色辅助
 
-extension Color {
-
-    /// 用 sRGB 十六进制构造（保留供 SnapshotMode 等兼容使用）
-    init(hex: UInt32) {
-        self.init(
-            .sRGB,
-            red: Double((hex >> 16) & 0xFF) / 255.0,
-            green: Double((hex >> 8) & 0xFF) / 255.0,
-            blue: Double(hex & 0xFF) / 255.0,
-            opacity: 1.0
-        )
-    }
-
-    static func adaptive(light: UInt32, dark: UInt32) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            return NSColor(srgbHex: isDark ? dark : light)
-        })
-    }
-}
-
 extension NSColor {
     convenience init(srgbHex hex: UInt32) {
         self.init(

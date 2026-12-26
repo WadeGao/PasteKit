@@ -15,7 +15,7 @@ import Testing
 private func makeStore() throws -> HistoryStore {
     let directory = URL(fileURLWithPath: NSTemporaryDirectory())
         .appendingPathComponent("PasteKitTests-\(UUID().uuidString)", isDirectory: true)
-    return try HistoryStore(directory: directory)
+    return HistoryStore(directory: directory)
 }
 
 private func textPayload(
